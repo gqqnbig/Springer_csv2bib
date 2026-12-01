@@ -1,0 +1,5 @@
+# python==3.13
+requests==2.34
+beautifulsoup4==4.15
+# optional 
+lxml
