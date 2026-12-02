@@ -1,58 +1,51 @@
+import json
 import os
 
 import csv
+import sys
 from sys import argv, exit
 
-from bs4 import BeautifulSoup
+# from bs4 import BeautifulSoup
 
-import springer_scraper
+# import springer_scraper
+import unicodedata
 
 
-class BibEntry(object):
-	def __init__(self):
-		self.Item_Title = None
-		self.Publication_Title = None
-		self.Book_Series_Title = None
-		self.Journal_Volume = None
-		self.Journal_Issue = None
-		self.Item_DOI = None
-		self.Authors = None
-		self.Publication_Year = None
-		self.URL = None
-		self.Content_Type = None
-		self.abstract = None
+def _mapContentType(contentType):
+	match contentType:
+		case 'Article':
+			return 'article-journal'
+		case 'Conference paper':
+			return 'paper-conference'
+		case _:
+			raise NotImplementedError(f'Unknown content type {contentType}')
 
-	def generate_bib(self, header_id: str) -> str:
-		"""
-		Based on its members, returns
-		a string in .bib format entry
-		"""
 
-		match self.Content_Type:
-			case 'Article':
-				bibEntryType = 'article'  # journal article
-				journal_book = "journal = {" + self.Publication_Title + "},\n\t"
-			case 'Conference paper':
-				bibEntryType = 'inproceedings'
-				journal_book = "booktitle = {" + self.Publication_Title + "},\n\t"
-			case _:
-				raise NotImplementedError(f'Unknown content type {self.Content_Type}')
+def clean(value: str):
+	value = value.replace('\u2013', '-')
+	value = value.replace('\u2018', "'")
+	value = value.replace('\u2019', "'")
+	value = value.replace('\u201c', '"')
+	value = value.replace('\u201d', '"')
+	value = value.replace('&#xa0;', ' ')
 
-		header = "@" + bibEntryType + "{" + header_id + ",\n\t"
-		author = "author = {" + self.Authors + "},\n\t"
-		title = "title = {" + self.Item_Title + "},\n\t"
-
-		volume = "volume = {" + str(self.Journal_Volume) + "},\n\t"
-		number = "number = {" + str(self.Journal_Issue) + "},\n\t"
-		year = "year = {" + str(self.Publication_Year) + "},\n\t"
-		url = "url = {" + str(self.URL) + "},\n\t"
-		doi = "doi = {" + str(self.Item_DOI) + "},\n}\n\n"
-		return header + author + title + journal_book + volume + number + year + url + doi
+	# Unicode, for example, has two presentations of a letter e with a hat.
+	# The first presentation is a characther that directly shows a letter e with a hat.
+	# The second presentation is to use two characters. The first character is a letter e, and the second is a letter hat.
+	# The display engine compose the two letters so that they render as a single letter e with a hat.
+	#
+	# The 'D' option changes letters in the first presentation to the second presentation, so that the second modifier letter can be removed.
+	value2 = ''.join(c for c in unicodedata.normalize('NFKD', value)
+					 if unicodedata.category(c) != 'Mn')
+	return value2
 
 
 def _get_bibentries(filepath: str) -> list:
-	bibentries = []
-	session = springer_scraper.make_session()
+	bibEntries = []
+	# if not '--clean-up' in sys.argv:
+	#     clean = lambda x: x
+
+	# session = springer_scraper.make_session()
 	with open(filepath, encoding='utf-8') as f:
 		reader = csv.reader(f, delimiter=',')
 		next(reader)  # skip the header
@@ -60,25 +53,28 @@ def _get_bibentries(filepath: str) -> list:
 		for row in reader:
 			index += 1
 			print(index)
-			bibentry = BibEntry()
-			bibentry.Item_Title = row[0]
-			bibentry.Publication_Title = row[1]
-			bibentry.Book_Series_Title = row[2]
-			bibentry.Journal_Volume = row[3]
-			bibentry.Journal_Issue = row[4]
-			bibentry.Item_DOI = row[5]
-			bibentry.Authors = row[6]
-			bibentry.Publication_Year = row[7]
-			bibentry.URL = row[8]
-			bibentry.Content_Type = row[9]
-			bibentries.append(bibentry.generate_bib(str(index)))
+			bibentry = dict()
+			bibentry['id'] = index
+			bibentry['title'] = clean(row[0])
+			bibentry['container-title'] = clean(row[1])
+			assert row[2] == ''
+			bibentry['volume'] = row[3]
+			bibentry['issue'] = row[4]
+			bibentry['DOI'] = row[5]
+			bibentry['author'] = [{'literal': clean(row[6])}]
+			bibentry["issued"] = {"date-parts": [[row[7]]]}
+			bibentry['URL'] = row[8]
+			bibentry['type'] = _mapContentType(row[9])
 
-			html = springer_scraper.downloadPage(session, bibentry.URL, r'B:\puzzle-survey\springer')
-			if filterByCss(html, '.app-article-access'):
-				print('Paper accessible')
-			else:
-				print('paper is not accessible')
-	return bibentries
+			bibEntries.append(bibentry)
+		# bibEntries.append(bibentry.generate_bib(str(index)))
+		#
+		# html = springer_scraper.downloadPage(session, bibentry.URL, r'B:\puzzle-survey\springer')
+		# if filterByCss(html, '.app-article-access'):
+		#     print('Paper accessible')
+		# else:
+		#     print('paper is not accessible')
+	return bibEntries
 
 
 def filterByCss(html, cssSelector):
@@ -100,11 +96,21 @@ def convert_csv2bib(filepath: str) -> bool:
 	:return: True if .bib file was created, False otherwise.
 	"""
 	bibentries = _get_bibentries(filepath)
-	p = filepath.rfind('.')
-	bibfile = filepath[0:p] + ".bib"
-	with open(bibfile, 'w', encoding='utf-8') as f:
-		for bib in bibentries:
-			f.write(bib)
+
+	try:
+		import jsonschema
+
+		schema = json.load(open("csl-data.json", encoding="utf-8"))
+
+		jsonschema.validate(bibentries, schema)
+	except ImportError:
+		pass
+
+		p = filepath.rfind('.')
+
+		bibfile = filepath[0:p] + ".json"
+		with open(bibfile, 'w', encoding='utf-8') as f:
+			json.dump(bibentries, f, indent='\t')
 
 
 if __name__ == "__main__":

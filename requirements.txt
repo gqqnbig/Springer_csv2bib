@@ -1,5 +1,8 @@
+# This file is in pip format.
+# For conda, you write package speicifers like python=3.13
 # python==3.13
-requests==2.34
-beautifulsoup4==4.15
+requests==2.34.*
+beautifulsoup4==4.15.*
 # optional 
 lxml
+jsonschema==4.26.*
