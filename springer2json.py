@@ -1,11 +1,6 @@
-import json
-import os
-
 import csv
+import json
 import sys
-from sys import argv, exit
-
-# from bs4 import BeautifulSoup
 
 # import springer_scraper
 import unicodedata
@@ -51,6 +46,8 @@ def _get_bibentries(filepath: str) -> list:
 		next(reader)  # skip the header
 		index = 0
 		for row in reader:
+			if not row:
+				continue
 			index += 1
 			print(index)
 			bibentry = dict()
@@ -67,23 +64,17 @@ def _get_bibentries(filepath: str) -> list:
 			bibentry['type'] = _mapContentType(row[9])
 
 			bibEntries.append(bibentry)
-		# bibEntries.append(bibentry.generate_bib(str(index)))
-		#
-		# html = springer_scraper.downloadPage(session, bibentry.URL, r'B:\puzzle-survey\springer')
-		# if filterByCss(html, '.app-article-access'):
-		#     print('Paper accessible')
-		# else:
-		#     print('paper is not accessible')
+	# bibEntries.append(bibentry.generate_bib(str(index)))
+	#
+	# html = springer_scraper.downloadPage(session, bibentry.URL, r'B:\puzzle-survey\springer')
+	# if filterByCss(html, '.app-article-access'):
+	#     print('Paper accessible')
+	# else:
+	#     print('paper is not accessible')
 	return bibEntries
 
 
-def filterByCss(html, cssSelector):
-	soup = BeautifulSoup(html, "lxml")
-	el = soup.select_one(cssSelector)
-	return el
-
-
-def convert_csv2bib(filepath: str) -> bool:
+def convertToCslJson(filepath: str) -> bool:
 	"""
 	It converts a .csv in SpringerLink format
 	to a valid .bib with the same name, just
@@ -99,24 +90,23 @@ def convert_csv2bib(filepath: str) -> bool:
 
 	try:
 		import jsonschema
-
 		schema = json.load(open("csl-data.json", encoding="utf-8"))
-
 		jsonschema.validate(bibentries, schema)
 	except ImportError:
+		print('Schema validation is skipped because jsonschema is not found.')
 		pass
 
-		p = filepath.rfind('.')
+	p = filepath.rfind('.')
 
-		bibfile = filepath[0:p] + ".json"
-		with open(bibfile, 'w', encoding='utf-8') as f:
-			json.dump(bibentries, f, indent='\t')
+	bibfile = filepath[0:p] + ".json"
+	with open(bibfile, 'w', encoding='utf-8') as f:
+		json.dump(bibentries, f, indent='\t')
 
 
 if __name__ == "__main__":
 	try:
-		filepath = argv[1]
+		filepath = sys.argv[1]
 	except:
-		print("Usage: python springer_csv2bib <filepath.csv>")
+		print("Usage: python springer2json <filepath.csv>")
 		exit(0)
-	convert_csv2bib(filepath=argv[1])
+	convertToCslJson(filepath=sys.argv[1])
