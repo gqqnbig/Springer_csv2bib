@@ -2,6 +2,7 @@ import json
 import math
 import re
 import sys
+import time
 
 import requests
 
@@ -9,6 +10,8 @@ try:
 	import apiKeys
 except ImportError:
 	print('API keys are not loaded from file.')
+
+import springer2json
 
 
 def _normalizeDoi(doi):
@@ -36,12 +39,12 @@ def requestToSemanticScholar(dois, apiKey):
 
 
 def getAbstractsBySemanticScholar(papers: list[dict]):
-	todo = {p['DOI']: p for p in papers if p['DOI'] and p.get('abstract', '') == ''}
+	todo = {p['DOI']: p for p in papers if p['DOI'] and not p.get('abstract', '')}
 	if not todo:
 		return
 	print(f'Retrieve {len(todo)} abstracts.')
 
-	key = semanticScholarKey
+	key = apiKeys.semanticScholarKey
 	while True:
 		response = requestToSemanticScholar(set(todo.keys()), key)
 		if response.status_code == 403 and key:
@@ -98,7 +101,7 @@ def splitList(lst: list, groupSize) -> list[list]:
 
 
 def getAbstractsBySpringerApi(papers: list[dict]):
-	todo = {p['DOI']: p for p in papers if p['DOI'] and p.get('abstract', '') == '' and p.get('URL', '').startswith('https://link.springer.com/')}
+	todo = {p['DOI']: p for p in papers if p['DOI'] and not p.get('abstract', '') and p.get('URL', '').startswith('https://link.springer.com/')}
 	if not todo:
 		return False
 	print(f'Going to retrieve {len(todo)} abstracts.')
@@ -111,7 +114,7 @@ def getAbstractsBySpringerApi(papers: list[dict]):
 	for dois in groups:
 		query = '(' + ' OR '.join(f'doi:"{d}"' for d in dois) + ')'
 
-		response = requests.get('https://api.springernature.com/meta/v2/json?api_key=' + springerKey,
+		response = requests.get('https://api.springernature.com/meta/v2/json?api_key=' + apiKeys.springerKey,
 								params={'q': query,
 										# Default Limit: By default, the API will return 10 results per request if no limit (p) is specified.
 										# The maximum page size is 25 for Basic Plan.
@@ -137,9 +140,15 @@ def getAbstractsBySpringerApi(papers: list[dict]):
 
 		for responseItem in data['records']:
 			doi = responseItem['doi']
-			assert responseItem['abstract']
-			todo[doi]['abstract'] = responseItem['abstract']
-			success += 1
+			# Certain items may not have an abstract, such as the paper '38th European Congress of Pathology - Abstracts'
+			if responseItem.get('abstract', ''):
+				todo[doi]['abstract'] = responseItem['abstract']
+				success += 1
+			else:
+				print('abstract is not found:')
+				print(responseItem)
+
+		time.sleep(1)
 
 	print(f'{success} abstracts are retrieved.')
 	return True
@@ -149,6 +158,14 @@ if __name__ == '__main__':
 	inputFile = sys.argv[1]
 	items = json.load(open(inputFile, 'r', encoding="utf-8"))
 	for item in items:
+		print(item['id'])
+		item['title'] = springer2json.clean(item['title'])
+		item['container-title'] = springer2json.clean(item['container-title'])
+		if item.get('abstract', None) is None:
+			item['abstract'] = ''
+		else:
+			item['abstract'] = springer2json.clean(item['abstract'])
+
 		item['DOI'] = _getDoi(item)
 	# getAbstractsBySemanticScholar(items)
 	if getAbstractsBySpringerApi(items):
