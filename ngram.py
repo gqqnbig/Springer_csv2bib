@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 
-def loadDocuments(folder: Path):
+def loadDocuments(folder: Path) -> dict[str, list[str]]:
 	documents = dict()
 	for file in os.listdir(folder):
 		f = folder / file
@@ -18,7 +18,8 @@ def loadDocuments(folder: Path):
 	return documents
 
 
-def generateNGrams(documents, gramSize):
+def generateNGrams(documents, gramSize) -> set:
+	assert gramSize > 0
 	ngrams = set()
 	for document in documents:
 		ngramsDoc = [tuple(document[i: i + gramSize]) for i in range(len(document) - gramSize + 1)]
