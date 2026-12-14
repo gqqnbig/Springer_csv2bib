@@ -90,7 +90,7 @@ def convertToCslJson(filepath: str) -> bool:
 
 	try:
 		import jsonschema
-		schema = json.load(open("csl-data.json", encoding="utf-8"))
+		schema = json.load(open("csl-schema.json", encoding="utf-8"))
 		jsonschema.validate(bibentries, schema)
 	except ImportError:
 		print('Schema validation is skipped because jsonschema is not found.')
