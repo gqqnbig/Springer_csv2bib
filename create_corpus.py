@@ -45,7 +45,10 @@ if __name__ == '__main__':
 	for entry in entries:
 		file_path = outputFolder / (entry["id"] + '.txt')
 		with open(file_path, "w", encoding="utf-8") as f:
-			content=entry["title"] + "\n\n" + entry["abstract"]
+			if 'abstract' not in entry:
+				print(f'{entry["title"]} doesn\'t have abstract')
+				entry["abstract"] = ''
+			content = entry["title"] + "\n\n" + entry["abstract"]
 			content = numerizer.numerize(content)
 			content = cleanAbstract(content)
 			doc = nlp(content)
@@ -53,4 +56,4 @@ if __name__ == '__main__':
 
 			f.write(s)
 
-	print(f"Created {len(entries)} files in {outputFolder}/")
+	print(f"Created {len(entries)} files in {outputFolder}")
