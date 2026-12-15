@@ -14,7 +14,11 @@ def filterTerms(terms):
 	# forbiddenAnywhere = ['large', 'language', 'model', 'llm', 'llms',
 	# 					 'that']
 	forbiddenStartEnd = [r'\w{1,2}',  # stop words
-						 'and', 'the', 'for', 'this', 'that', 'their', 'with']
+						 'and', 'the', 'for',
+						 'this', 'that', 'they',
+						 'their', 'our', 'these',
+						 'with', 'which', 'from',
+						 'while', 'have']
 
 	# exp1 = r'\b(' + ('|'.join(p for p in forbiddenAnywhere)) + r')\b'
 	exp2 = '|'.join(t for p in forbiddenStartEnd for t in ['^' + p + r'\b', r'\b' + p + '$'])
@@ -60,6 +64,10 @@ def pickTermsTopRecall(poolSize: int, tdm):
 	return top_indices
 
 
+def buildQueryFromCorpora(positiveCorpora=[], negativeCorpora=[]):
+	pass
+
+
 if __name__ == '__main__':
 	terms, tdm = loadCorpus(r'D:\systematic-mapping\corpora\seed')
 	print(f'Term-document matrix: {tdm.shape}')
@@ -74,4 +82,4 @@ if __name__ == '__main__':
 	nDocs = tdm.shape[0]
 	for i in termIndices[:20]:
 		recall = tdm[:, i].sum() / nDocs
-		print(f'  {terms[i]!r} (recall={recall:.3f})')
+		print(f'{terms[i]!r} (recall={recall:.3f})')
