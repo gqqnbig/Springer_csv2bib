@@ -10,7 +10,7 @@ import ngram
 import trees
 
 
-def getPossibleTerms(documents):
+def filterTerms(terms):
 	# forbiddenAnywhere = ['large', 'language', 'model', 'llm', 'llms',
 	# 					 'that']
 	forbiddenStartEnd = [r'\w{1,2}',  # stop words
@@ -19,39 +19,36 @@ def getPossibleTerms(documents):
 	# exp1 = r'\b(' + ('|'.join(p for p in forbiddenAnywhere)) + r')\b'
 	exp2 = '|'.join(t for p in forbiddenStartEnd for t in ['^' + p + r'\b', r'\b' + p + '$'])
 
-	ngrams = list()
-	for n in range(1, 3):  # ngram up to 3, eg. Game of 24.
-		for g in ngram.generateNGrams(documents, n):
-			t = ' '.join(g)
-			if re.search(exp2, t):
-				continue
-
-			ngrams.append(t)
-	return ngrams
+	filtered = []
+	for t in terms:
+		# if re.search(exp1, t):
+		# 	continue
+		if re.search(exp2, t):
+			continue
+		filtered.append(t)
+	return filtered
 
 
 def loadCorpus(folder):
 	"""
-
 	:param folder:
 	:return: list of terms, and a document-term matrix. A term is an unigram up to 3-gram.
 	"""
 	corpus = ngram.loadDocuments(pathlib.Path(folder))
-
-	terms = getPossibleTerms(list(corpus.values()))
-	print(f'Total terms: {len(terms)}')
-
-	# Build term-document matrix with CountVectorizer
 	allDocs = [' '.join(v) for k, v in corpus.items()]
 
-	vocab = {term: idx for idx, term in enumerate(terms)}
-	vectorizer = CountVectorizer(vocabulary=vocab,  # ngram_range=(1, 3),
-								 binary=True,  # token_pattern=r'\w+'
-								 )
-	tdm = vectorizer.fit_transform(allDocs).toarray().astype(bool)
+	vectorizer = CountVectorizer(ngram_range=(1, 3), binary=True, token_pattern=r'\w+')
+	tdm = vectorizer.fit_transform(allDocs)
+	allTerms = vectorizer.get_feature_names_out().tolist()
+	print(f'Raw terms from vectorizer: {len(allTerms)}')
 
-	names = vectorizer.get_feature_names_out()
-	assert any(' ' in n for n in names)
+	# Filter unwanted terms, then rebuild matrix with clean vocabulary
+	terms = filterTerms(allTerms)
+	print(f'Terms after filtering: {len(terms)}')
+
+	keepIndices = [allTerms.index(t) for t in terms]
+	tdm = tdm[:, keepIndices].toarray().astype(bool)
+
 	return terms, tdm
 
 
