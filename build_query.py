@@ -68,6 +68,15 @@ def pickTermsTopRecall(poolSize: int, tdm):
 	return top_indices
 
 
+def pickTermsTopPrecision(poolSize: int, tdmPos, tdmNeg):
+	pos_hits = tdmPos.sum(axis=0)
+	neg_hits = tdmNeg.sum(axis=0)
+	total_hits = pos_hits + neg_hits
+	precision = np.divide(pos_hits, total_hits, out=np.zeros(len(pos_hits), dtype=float), where=total_hits > 0)
+	top_indices = np.argsort(precision, descending=True)[:poolSize]
+	return top_indices
+
+
 def buildQueryFromCorpora(poolSize, positiveCorpora=[], negativeCorpora=[]):
 	"""
 	Build a term-document matrix from all corpora, then rank terms by recall on positives.
@@ -79,25 +88,43 @@ def buildQueryFromCorpora(poolSize, positiveCorpora=[], negativeCorpora=[]):
 	"""
 	terms, tdm, docCounts = loadCorpus(positiveCorpora + negativeCorpora)
 	nPos = sum(docCounts[:len(positiveCorpora)])
+	nNeg = sum(docCounts[len(positiveCorpora):])
+	print(f'Term-document matrix: {tdm.shape} ({nPos} positive, {nNeg} negative docs)')
 
-	if len(positiveCorpora) == 0:
+	if positiveCorpora:
+		# Rank terms by recall on positive documents
+		bestRecallTermIndices = pickTermsTopRecall(poolSize, tdm[:nPos])
+	else:
 		print('Positive corpora are missing. Dividing by 0 to get recall. Recall calculation is skipped.')
+		bestRecallTermIndices = []
+
+	if negativeCorpora:
+		# Rank terms by precision (high positive hit rate, low negative hit rate)
+		bestPrecisionTermIndices = pickTermsTopPrecision(poolSize, tdm[:nPos], tdm[nPos:])
 	else:
-		termIndices = pickTermsTopRecall(poolSize, tdm[:nPos])
+		print('Negative corpora are missing. precision reduces to TP/TP, which is always 1. Precision calculation is skipped.')
+		bestPrecisionTermIndices = []
 
-	if len(negativeCorpora) == 0:
-		print('Negative corpora are missing. precision reduces to TP/TP, which is always 0. Precision calculation is skipped.')
-	else:
-		pass
+	top = 20
+	pos_hits = tdm[:nPos].sum(axis=0) if nPos > 0 else np.zeros(tdm.shape[1])
+	neg_hits = tdm[nPos:].sum(axis=0) if nNeg > 0 else np.zeros(tdm.shape[1])
 
-	print(f'Term-document matrix: {tdm.shape} ({nPos} positive docs)')
+	seen = set()
+	indices = list(bestRecallTermIndices[:top]) + list(bestPrecisionTermIndices[:top])
+	for i in indices:
+		if i in seen:
+			continue
+		seen.add(i)
 
-	for i in termIndices[:20]:
-		recall = tdm[:nPos, i].sum() / nPos
-		print(f'  {terms[i]!r} (recall={recall:.3f})')
-
-
-# return terms, tdm, nPos, termIndices
+		parts = [f'{terms[i]!r}']
+		recall = pos_hits[i] / nPos if nPos > 0 else 0
+		parts.append(f'recall={recall:.3f}')
+		total = pos_hits[i] + neg_hits[i]
+		prec = pos_hits[i] / total if total > 0 else 0
+		parts.append(f'precision={prec:.3f}')
+		# parts.append(f'pos={pos_hits[i]}')
+		# parts.append(f'neg={neg_hits[i]}')
+		print(", ".join(parts))
 
 
 if __name__ == '__main__':
