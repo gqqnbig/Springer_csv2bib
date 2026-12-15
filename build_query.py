@@ -77,35 +77,9 @@ def pickTermsTopPrecision(poolSize: int, tdmPos, tdmNeg):
 	return top_indices
 
 
-def buildQueryFromCorpora(poolSize, positiveCorpora=[], negativeCorpora=[]):
-	"""
-	Build a term-document matrix from all corpora, then rank terms by recall on positives.
-
-	:param poolSize: number of top terms to return
-	:param positiveCorpora: list of folder paths for positive documents
-	:param negativeCorpora: list of folder paths for negative documents
-	:return: terms, tdm, nPos, termIndices
-	"""
-	terms, tdm, docCounts = loadCorpus(positiveCorpora + negativeCorpora)
-	nPos = sum(docCounts[:len(positiveCorpora)])
-	nNeg = sum(docCounts[len(positiveCorpora):])
-	print(f'Term-document matrix: {tdm.shape} ({nPos} positive, {nNeg} negative docs)')
-
-	if positiveCorpora:
-		# Rank terms by recall on positive documents
-		bestRecallTermIndices = pickTermsTopRecall(poolSize, tdm[:nPos])
-	else:
-		print('Positive corpora are missing. Dividing by 0 to get recall. Recall calculation is skipped.')
-		bestRecallTermIndices = []
-
-	if negativeCorpora:
-		# Rank terms by precision (high positive hit rate, low negative hit rate)
-		bestPrecisionTermIndices = pickTermsTopPrecision(poolSize, tdm[:nPos], tdm[nPos:])
-	else:
-		print('Negative corpora are missing. precision reduces to TP/TP, which is always 1. Precision calculation is skipped.')
-		bestPrecisionTermIndices = []
-
+def greedyBuild(tdm, nPos: int, bestRecallTermIndices, bestPrecisionTermIndices, terms):
 	top = 20
+	nNeg = tdm.shape[0] - nPos
 	pos_hits = tdm[:nPos].sum(axis=0) if nPos > 0 else np.zeros(tdm.shape[1])
 	neg_hits = tdm[nPos:].sum(axis=0) if nNeg > 0 else np.zeros(tdm.shape[1])
 
@@ -125,6 +99,36 @@ def buildQueryFromCorpora(poolSize, positiveCorpora=[], negativeCorpora=[]):
 		# parts.append(f'pos={pos_hits[i]}')
 		# parts.append(f'neg={neg_hits[i]}')
 		print(", ".join(parts))
+
+
+def buildQueryFromCorpora(poolSize, positiveCorpora=[], negativeCorpora=[]):
+	"""
+	Build a term-document matrix from all corpora, then rank terms by recall on positives.
+
+	:param poolSize: number of top terms to return
+	:param positiveCorpora: list of folder paths for positive documents
+	:param negativeCorpora: list of folder paths for negative documents
+	:return: terms, tdm, nPos, termIndices
+	"""
+	terms, tdm, docCounts = loadCorpus(positiveCorpora + negativeCorpora)
+	nPos = sum(docCounts[:len(positiveCorpora)])
+	print(f'Term-document matrix: {tdm.shape} ({nPos} positive, {tdm.shape[0] - nPos} negative docs)')
+
+	if positiveCorpora:
+		# Rank terms by recall on positive documents
+		bestRecallTermIndices = pickTermsTopRecall(poolSize, tdm[:nPos])
+	else:
+		print('Positive corpora are missing. Dividing by 0 to get recall. Recall calculation is skipped.')
+		bestRecallTermIndices = []
+
+	if negativeCorpora:
+		# Rank terms by precision (high positive hit rate, low negative hit rate)
+		bestPrecisionTermIndices = pickTermsTopPrecision(poolSize, tdm[:nPos], tdm[nPos:])
+	else:
+		print('Negative corpora are missing. precision reduces to TP/TP, which is always 1. Precision calculation is skipped.')
+		bestPrecisionTermIndices = []
+
+	greedyBuild(tdm, nPos, bestRecallTermIndices, bestPrecisionTermIndices, terms)
 
 
 if __name__ == '__main__':
