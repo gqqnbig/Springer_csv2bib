@@ -136,6 +136,6 @@ if __name__ == '__main__':
 
 	buildQueryFromCorpora(
 		poolSize,
-		positiveCorpora=[r'D:\systematic-mapping\corpora\seed'],
+		positiveCorpora=[r'D:\systematic-mapping\corpora\Contain Puzzle', r'D:\systematic-mapping\corpora\Not contain Puzzle'],
 		negativeCorpora=[],
 	)
