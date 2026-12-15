@@ -14,7 +14,7 @@ def filterTerms(terms):
 	# forbiddenAnywhere = ['large', 'language', 'model', 'llm', 'llms',
 	# 					 'that']
 	forbiddenStartEnd = [r'\w{1,2}',  # stop words
-						 'and', 'the', 'for']
+						 'and', 'the', 'for', 'this', 'that', 'their', 'with']
 
 	# exp1 = r'\b(' + ('|'.join(p for p in forbiddenAnywhere)) + r')\b'
 	exp2 = '|'.join(t for p in forbiddenStartEnd for t in ['^' + p + r'\b', r'\b' + p + '$'])
@@ -53,10 +53,10 @@ def loadCorpus(folder):
 	return terms, tdm
 
 
-def pickTermsTopRecall(poolSize: int, tdm, ):
+def pickTermsTopRecall(poolSize: int, tdm):
 	nDocs = tdm.shape[0]
 	term_recall = tdm.sum(axis=0) / nDocs
-	top_indices = np.argsort(term_recall)[-poolSize:]
+	top_indices = np.argsort(term_recall, descending=True)[:poolSize]
 	return top_indices
 
 
@@ -69,49 +69,9 @@ if __name__ == '__main__':
 		poolSize = int(sys.argv[p + 1])
 	except:
 		poolSize = 200
-	top_indices = pickTermsTopRecall(poolSize, tdm)
-	topTerms = [terms[i] for i in top_indices]
-	print(f'Top {poolSize} terms selected for AND candidates')
+	termIndices = pickTermsTopRecall(poolSize, tdm)
 
 	nDocs = tdm.shape[0]
-	# AND pair hit vectors
-	and_pairs = list(itertools.combinations(range(poolSize), 2))
-	and_hits = np.zeros((nDocs, len(and_pairs)), dtype=bool)
-	for idx, (a, b) in enumerate(and_pairs):
-		and_hits[:, idx] = tdm[:, top_indices[a]] & tdm[:, top_indices[b]]
-	print(f'AND candidates: {len(and_pairs)}')
-
-	# All candidate hit vectors: single terms + AND pairs
-	all_hits = np.hstack([tdm, and_hits])
-	clause_info = [(t,) for t in terms] + [(topTerms[a], topTerms[b]) for a, b in and_pairs]
-	print(f'Total candidates: {all_hits.shape[1]}')
-
-	# Greedy DNF search: maximize recall
-	y_pred = np.zeros(nDocs, dtype=bool)
-	selectedClauses = []
-	for i in range(6):
-		new_preds = y_pred[:, None] | all_hits
-		recall = new_preds.sum(axis=0) / nDocs
-
-		best_idx = int(np.argmax(recall))
-		bestRecall = recall[best_idx]
-
-		y_pred = y_pred | all_hits[:, best_idx]
-		selectedClauses.append(clause_info[best_idx])
-
-		label = ' AND '.join(clause_info[best_idx])
-		print(f'  Pick {i + 1}: {label!r} (recall={bestRecall:.3f})')
-		if bestRecall >= 1.0:
-			break
-
-	# Build final QueryTree for display
-	orChildren = []
-	for clause in selectedClauses:
-		if len(clause) == 1:
-			orChildren.append(clause[0])
-		else:
-			orChildren.append(trees.QueryTree('AND', list(clause)))
-	query = trees.QueryTree('OR', orChildren)
-	print(f'\nFinal query ({len(selectedClauses)} clauses):')
-	print(f'  {query}')
-	print(f'  Recall: {y_pred.sum()}/{nDocs} ({y_pred.sum() / nDocs:.3f})')
+	for i in termIndices[:20]:
+		recall = tdm[:, i].sum() / nDocs
+		print(f'  {terms[i]!r} (recall={recall:.3f})')
