@@ -33,13 +33,17 @@ def filterTerms(terms):
 	return filtered
 
 
-def loadCorpus(folder):
+def loadCorpus(folders):
 	"""
-	:param folder:
-	:return: list of terms, and a document-term matrix. A term is an unigram up to 3-gram.
+	:param folders: list of folder paths
+	:return: list of terms, document-term matrix, and list of doc counts per folder
 	"""
-	corpus = ngram.loadDocuments(pathlib.Path(folder))
-	allDocs = [' '.join(v) for k, v in corpus.items()]
+	allDocs = []
+	docCounts = []
+	for folder in folders:
+		corpus = ngram.loadDocuments(pathlib.Path(folder))
+		allDocs.extend(' '.join(v) for v in corpus.values())
+		docCounts.append(len(corpus))
 
 	# possible term: Game of 24
 	vectorizer = CountVectorizer(ngram_range=(1, 3), binary=True, token_pattern=r'\w+')
@@ -54,7 +58,7 @@ def loadCorpus(folder):
 	keepIndices = [allTerms.index(t) for t in terms]
 	tdm = tdm[:, keepIndices].toarray().astype(bool)
 
-	return terms, tdm
+	return terms, tdm, docCounts
 
 
 def pickTermsTopRecall(poolSize: int, tdm):
@@ -64,22 +68,47 @@ def pickTermsTopRecall(poolSize: int, tdm):
 	return top_indices
 
 
-def buildQueryFromCorpora(positiveCorpora=[], negativeCorpora=[]):
-	pass
+def buildQueryFromCorpora(poolSize, positiveCorpora=[], negativeCorpora=[]):
+	"""
+	Build a term-document matrix from all corpora, then rank terms by recall on positives.
+
+	:param poolSize: number of top terms to return
+	:param positiveCorpora: list of folder paths for positive documents
+	:param negativeCorpora: list of folder paths for negative documents
+	:return: terms, tdm, nPos, termIndices
+	"""
+	terms, tdm, docCounts = loadCorpus(positiveCorpora + negativeCorpora)
+	nPos = sum(docCounts[:len(positiveCorpora)])
+
+	if len(positiveCorpora) == 0:
+		print('Positive corpora are missing. Dividing by 0 to get recall. Recall calculation is skipped.')
+	else:
+		termIndices = pickTermsTopRecall(poolSize, tdm[:nPos])
+
+	if len(negativeCorpora) == 0:
+		print('Negative corpora are missing. precision reduces to TP/TP, which is always 0. Precision calculation is skipped.')
+	else:
+		pass
+
+	print(f'Term-document matrix: {tdm.shape} ({nPos} positive docs)')
+
+	for i in termIndices[:20]:
+		recall = tdm[:nPos, i].sum() / nPos
+		print(f'  {terms[i]!r} (recall={recall:.3f})')
+
+
+# return terms, tdm, nPos, termIndices
 
 
 if __name__ == '__main__':
-	terms, tdm = loadCorpus(r'D:\systematic-mapping\corpora\seed')
-	print(f'Term-document matrix: {tdm.shape}')
-
 	try:
 		p = sys.argv.index('--pool-size')
 		poolSize = int(sys.argv[p + 1])
 	except:
 		poolSize = 200
-	termIndices = pickTermsTopRecall(poolSize, tdm)
 
-	nDocs = tdm.shape[0]
-	for i in termIndices[:20]:
-		recall = tdm[:, i].sum() / nDocs
-		print(f'{terms[i]!r} (recall={recall:.3f})')
+	buildQueryFromCorpora(
+		poolSize,
+		positiveCorpora=[r'D:\systematic-mapping\corpora\seed'],
+		negativeCorpora=[],
+	)
