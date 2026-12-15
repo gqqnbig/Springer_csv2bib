@@ -37,14 +37,15 @@ def loadCorpus(folder):
 	corpus = ngram.loadDocuments(pathlib.Path(folder))
 	allDocs = [' '.join(v) for k, v in corpus.items()]
 
+	# possible term: Game of 24
 	vectorizer = CountVectorizer(ngram_range=(1, 3), binary=True, token_pattern=r'\w+')
 	tdm = vectorizer.fit_transform(allDocs)
 	allTerms = vectorizer.get_feature_names_out().tolist()
-	print(f'Raw terms from vectorizer: {len(allTerms)}')
+	# print(f'Raw terms from vectorizer: {len(allTerms)}')
 
 	# Filter unwanted terms, then rebuild matrix with clean vocabulary
 	terms = filterTerms(allTerms)
-	print(f'Terms after filtering: {len(terms)}')
+	# print(f'Terms after filtering: {len(terms)}')
 
 	keepIndices = [allTerms.index(t) for t in terms]
 	tdm = tdm[:, keepIndices].toarray().astype(bool)
@@ -52,22 +53,27 @@ def loadCorpus(folder):
 	return terms, tdm
 
 
+def pickTermsTopRecall(poolSize: int, tdm, ):
+	nDocs = tdm.shape[0]
+	term_recall = tdm.sum(axis=0) / nDocs
+	top_indices = np.argsort(term_recall)[-poolSize:]
+	return top_indices
+
+
 if __name__ == '__main__':
 	terms, tdm = loadCorpus(r'D:\systematic-mapping\corpora\seed')
 	print(f'Term-document matrix: {tdm.shape}')
-	nDocs = tdm.shape[0]
 
-	# Top-K terms for AND candidates (by number of docs hit)
 	try:
 		p = sys.argv.index('--pool-size')
-		poolSize = sys.argv[p + 1]
+		poolSize = int(sys.argv[p + 1])
 	except:
 		poolSize = 200
-	doc_hits = tdm.sum(axis=0)
-	top_indices = np.argsort(doc_hits)[-poolSize:]
+	top_indices = pickTermsTopRecall(poolSize, tdm)
 	topTerms = [terms[i] for i in top_indices]
 	print(f'Top {poolSize} terms selected for AND candidates')
 
+	nDocs = tdm.shape[0]
 	# AND pair hit vectors
 	and_pairs = list(itertools.combinations(range(poolSize), 2))
 	and_hits = np.zeros((nDocs, len(and_pairs)), dtype=bool)
@@ -80,10 +86,10 @@ if __name__ == '__main__':
 	clause_info = [(t,) for t in terms] + [(topTerms[a], topTerms[b]) for a, b in and_pairs]
 	print(f'Total candidates: {all_hits.shape[1]}')
 
-	# Greedy DNF search: maximize recall (up to 7 OR clauses)
+	# Greedy DNF search: maximize recall
 	y_pred = np.zeros(nDocs, dtype=bool)
 	selectedClauses = []
-	for i in range(7):
+	for i in range(6):
 		new_preds = y_pred[:, None] | all_hits
 		recall = new_preds.sum(axis=0) / nDocs
 
