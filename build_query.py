@@ -77,50 +77,44 @@ def pickTermsTopPrecision(poolSize: int, tdmPos, tdmNeg):
 	return top_indices
 
 
-def buildQueryFromCorpora(poolSize, positiveCorpora=[], negativeCorpora=[]):
+def buildQueryFromCorpora(poolSize: int, positiveCorpora: list[str] = [], negativeCorpora: list[str] = []):
 	"""
-	Build a term-document matrix from all corpora, then rank terms by recall on positives.
-
-	:param poolSize: number of top terms to return
-	:param positiveCorpora: list of folder paths for positive documents
-	:param negativeCorpora: list of folder paths for negative documents
-	:return: terms, tdm, nPos, termIndices
+	Public entry point: builds a search query (propositional formula) from document corpora.
+	Internally operates on atomic formulas (atoms) and composite formulas.
 	"""
-	terms, tdm, docCounts = loadCorpus(positiveCorpora + negativeCorpora)
+	atoms, adm, docCounts = loadCorpus(positiveCorpora + negativeCorpora)
 	nPos = sum(docCounts[:len(positiveCorpora)])
 	nNeg = sum(docCounts[len(positiveCorpora):])
-	print(f'Term-document matrix: {tdm.shape} ({nPos} positive, {nNeg} negative docs)')
+	print(f'Atom-document matrix: {adm.shape} ({nPos} positive, {nNeg} negative docs)')
 
 	if positiveCorpora:
-		# Rank terms by recall on positive documents
-		bestRecallTermIndices = pickTermsTopRecall(poolSize, tdm[:nPos])
+		bestRecallAtomIndices = pickAtomsTopRecall(poolSize, adm[:nPos])
 	else:
 		print('Positive corpora are missing. Dividing by 0 to get recall. Recall calculation is skipped.')
-		bestRecallTermIndices = []
+		bestRecallAtomIndices = []
 
 	if negativeCorpora:
-		# Rank terms by precision (high positive hit rate, low negative hit rate)
-		bestPrecisionTermIndices = pickTermsTopPrecision(poolSize, tdm[:nPos], tdm[nPos:])
+		bestPrecisionAtomIndices = pickAtomsTopPrecision(poolSize, adm[:nPos], adm[nPos:])
 	else:
-		print('Negative corpora are missing. precision reduces to TP/TP, which is always 1. Precision calculation is skipped.')
-		bestPrecisionTermIndices = []
+		print('Negative corpora are missing. Precision reduces to TP/TP, which is always 1. Precision calculation is skipped.')
+		bestPrecisionAtomIndices = []
 
 	top = 20
-	pos_hits = tdm[:nPos].sum(axis=0) if nPos > 0 else np.zeros(tdm.shape[1])
-	neg_hits = tdm[nPos:].sum(axis=0) if nNeg > 0 else np.zeros(tdm.shape[1])
+	posHits = adm[:nPos].sum(axis=0) if nPos > 0 else np.zeros(adm.shape[1])
+	negHits = adm[nPos:].sum(axis=0) if nNeg > 0 else np.zeros(adm.shape[1])
 
 	seen = set()
-	indices = list(bestRecallTermIndices[:top]) + list(bestPrecisionTermIndices[:top])
-	for i in indices:
+	candidateAtomIndices = list(bestRecallAtomIndices[:top]) + list(bestPrecisionAtomIndices[:top])
+	for i in candidateAtomIndices:
 		if i in seen:
 			continue
 		seen.add(i)
 
-		parts = [f'{terms[i]!r}']
-		recall = pos_hits[i] / nPos if nPos > 0 else 0
+		parts = [f'{atoms[i]!r}']
+		recall = posHits[i] / nPos if nPos > 0 else 0
 		parts.append(f'recall={recall:.3f}')
-		total = pos_hits[i] + neg_hits[i]
-		prec = pos_hits[i] / total if total > 0 else 0
+		total = posHits[i] + negHits[i]
+		prec = posHits[i] / total if total > 0 else 0
 		parts.append(f'precision={prec:.3f}')
 		# parts.append(f'pos={pos_hits[i]}')
 		# parts.append(f'neg={neg_hits[i]}')
