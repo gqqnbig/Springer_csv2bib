@@ -139,6 +139,45 @@ def buildFormula(
     print(f'No satisfying formula. Current best one is {formula}. Recall is {recall}. Precision is {precision}')
 	return None
 
+def buildAndFormulas(
+	atoms, admPos, admNeg,
+	bestRecallAtomIndices, bestPrecisionAtomIndices,
+	minPrecision=0.8, maxAtoms=3,
+):
+	candidateIndices = (
+		bestPrecisionAtomIndices
+		if len(bestPrecisionAtomIndices) > 0
+		else bestRecallAtomIndices
+	)
+
+	if len(candidateIndices) == 0 or maxAtoms < 1:
+		return []
+
+	satisfyingFormulas = []
+
+	for startIdx in range(len(candidateIndices)):
+		formula = Atom(candidateIndices[startIdx], atoms)
+		atomCount = 1
+		cursor = startIdx + 1
+
+		while True:
+			recall, precision = getRecallPrecision(formula, admPos, admNeg)
+
+			if precision >= minPrecision:
+				satisfyingFormulas.append(formula)
+				break
+
+			# Stop expanding if further ANDs cannot improve precision or hit budget is reached
+			if recall == 0.0 or atomCount >= maxAtoms or cursor >= len(candidateIndices):
+				break
+
+			nextAtom = Atom(candidateIndices[cursor], atoms)
+			cursor += 1
+			formula = And(formula, nextAtom)
+			atomCount += 1
+
+	return satisfyingFormulas
+
 
 def buildQueryFromCorpora(poolSize: int, positiveCorpora: list[str] = [], negativeCorpora: list[str] = []):
 	"""
