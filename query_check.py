@@ -1,7 +1,9 @@
 import itertools
-import math
 import pathlib
 import re
+
+import numpy as np
+from sklearn.feature_extraction.text import CountVectorizer
 
 import ngram
 import trees
@@ -27,34 +29,6 @@ def getPossibleTerms(documents):
 	return ngrams
 
 
-def calculateConfusionMatrix(query: trees.QueryTree, spanImplicit: dict, spanExplicit: dict, spanNegative: dict):
-	"""Print confusion matrix for a query against positive and negative corpora."""
-	tpImplicit = len(query.search(spanImplicit))
-	fnImplicit = len(spanImplicit) - tpImplicit
-	tpExplicit = len(query.search(spanExplicit))
-	fnExplicit = len(spanExplicit) - tpExplicit
-	fp = len(query.search(spanNegative))
-	tn = len(spanNegative) - fp
-
-	tp = tpImplicit + tpExplicit
-	fn = fnImplicit + fnExplicit
-	precision = tp / (tp + fp) if (tp + fp) > 0 else 0
-	recall = tp / (tp + fn) if (tp + fn) > 0 else 0
-
-	# print(f'                  Predicted +   Predicted -')
-	# print(f'  Actual Imp      TP={tpImplicit:<10d} FN={fnImplicit:<10d}  ({len(spanImplicit)} total)')
-	# print(f'  Actual Exp      TP={tpExplicit:<10d} FN={fnExplicit:<10d}  ({len(spanExplicit)} total)')
-	# print(f'  Actual -        FP={fp:<10d} TN={tn:<10d}  ({len(spanNegative)} total)')
-	# print(f'  Precision: {precision:.3f}  Recall: {recall:.3f}')
-
-	weightedTP = 2 * tpImplicit + tpExplicit
-	weightedFN = 2 * fnImplicit + fnExplicit
-	weightedPrecision = weightedTP / (weightedTP + fp) if (weightedTP + fp) > 0 else 0
-	weightedRecall = weightedTP / (weightedTP + weightedFN) if (weightedTP + weightedFN) > 0 else 0
-	# print(f'  Weighted Precision: {weightedPrecision:.3f}  Weighted Recall: {weightedRecall:.3f}')
-	return weightedPrecision, weightedRecall
-
-
 if __name__ == '__main__':
 	corpusImplicit = ngram.loadDocuments(pathlib.Path(r'D:\systematic-mapping\corpora\Not contain Puzzle'))
 	corpusExplicit = ngram.loadDocuments(pathlib.Path(r'D:\systematic-mapping\corpora\Contain Puzzle'))
@@ -69,64 +43,82 @@ if __name__ == '__main__':
 	terms = [t for t in terms if t not in forbiddenTerms]
 	print(f'Total terms: {len(terms)}')
 
-	# Pre-score individual terms: keep top-K by positive hit rate for AND candidate pool
-	print('Pre-scoring individual terms...')
-	spanPositive = {**spanCorpusImplicit, **spanCorpusExplicit}
-	termPosHits = {}
-	termNegHits = {}
-	for term in terms:
-		tq = trees.QueryTree('OR', [term])
-		termPosHits[term] = set(tq.search(spanPositive))
-		termNegHits[term] = set(tq.search(spanCorpusNegative))
+	# Build term-document matrix with CountVectorizer
+	allDocs = (list(spanCorpusImplicit.values())
+			   + list(spanCorpusExplicit.values())
+			   + list(spanCorpusNegative.values()))
+	nImp = len(spanCorpusImplicit)
+	nExp = len(spanCorpusExplicit)
+	nNeg = len(spanCorpusNegative)
 
-	# Top-K terms by (positive hits - negative hits ratio) for AND pairing
+	vocab = {term: idx for idx, term in enumerate(terms)}
+	vectorizer = CountVectorizer(vocabulary=vocab, ngram_range=(1, 4),
+								 binary=True, token_pattern=r'\w+')
+	tdm = vectorizer.fit_transform(allDocs).toarray().astype(bool)
+	print(f'Term-document matrix: {tdm.shape}')
+
+	y_true = np.array([1] * (nImp + nExp) + [0] * nNeg)
+	weights = np.array([2.0] * nImp + [1.0] * nExp + [1.0] * nNeg)
+	weighted_y_true = weights * y_true
+	total_true_weight = weighted_y_true.sum()
+
+	# Top-K terms for AND candidates
 	TOP_K = 200
-	def termScore(t):
-		p = len(termPosHits[t])
-		n = len(termNegHits[t])
-		return p - n if p > 0 else -9999
-	topTerms = sorted(terms, key=termScore, reverse=True)[:TOP_K]
+	pos_hits = tdm[:nImp + nExp].sum(axis=0)
+	neg_hits = tdm[nImp + nExp:].sum(axis=0)
+	top_indices = np.argsort(pos_hits - neg_hits)[-TOP_K:]
+	topTerms = [terms[i] for i in top_indices]
 	print(f'Top {TOP_K} terms selected for AND candidates')
 
-	# Build AND candidate clauses from pairs of top terms
-	andClauses = []
-	for a, b in itertools.combinations(topTerms, 2):
-		andClauses.append(trees.QueryTree('AND', [a, b]))
-	print(f'AND candidates: {len(andClauses)}')
+	# AND pair hit vectors
+	and_pairs = list(itertools.combinations(range(TOP_K), 2))
+	and_hits = np.zeros((len(allDocs), len(and_pairs)), dtype=bool)
+	for idx, (a, b) in enumerate(and_pairs):
+		and_hits[:, idx] = tdm[:, top_indices[a]] & tdm[:, top_indices[b]]
+	print(f'AND candidates: {len(and_pairs)}')
 
-	# All candidate clauses: single terms + AND pairs
-	singleClauses = [t for t in terms]
-	allClauses = singleClauses + andClauses
+	# All candidate hit vectors: single terms + AND pairs
+	all_hits = np.hstack([tdm, and_hits])
+	clause_info = [(t,) for t in terms] + [(topTerms[a], topTerms[b]) for a, b in and_pairs]
+	print(f'Total candidates: {all_hits.shape[1]}')
 
 	# Greedy DNF search: build query up to 7 OR clauses
+	y_pred = np.zeros(len(allDocs), dtype=bool)
 	selectedClauses = []
 	for i in range(7):
-		bestClause = None
-		bestScore = -1
-		count = 0
-		for clause in allClauses:
-			if clause in selectedClauses:
-				continue
-			count += 1
-			if count % 5000 == 0:
-				print(f'  {count}/{len(allClauses)}')
+		new_preds = y_pred[:, None] | all_hits
+		sum_tp = new_preds.T @ weighted_y_true
+		sum_pred = new_preds.T @ weights
+		wP = np.divide(sum_tp, sum_pred, out=np.zeros_like(sum_tp), where=sum_pred > 0)
+		wR = sum_tp / total_true_weight
+		scores = wP + wR
 
-			candidate = trees.QueryTree('OR', selectedClauses + [clause])
-			wP, wR = calculateConfusionMatrix(candidate, spanCorpusImplicit, spanCorpusExplicit, spanCorpusNegative)
-			score = wP + wR
-			if score > bestScore:
-				bestScore = score
-				bestClause = clause
-				bestWP, bestWR = wP, wR
-		if bestClause is None:
-			break
-		selectedClauses.append(bestClause)
-		print(f'  Pick {i + 1}: {bestClause} (wP={bestWP:.3f}, wR={bestWR:.3f})')
+		best_idx = int(np.argmax(scores))
+		bestWP, bestWR = wP[best_idx], wR[best_idx]
+
+		y_pred = y_pred | all_hits[:, best_idx]
+		selectedClauses.append(clause_info[best_idx])
+
+		label = ' AND '.join(clause_info[best_idx])
+		print(f'  Pick {i + 1}: {label!r} (wP={bestWP:.3f}, wR={bestWR:.3f})')
 		if bestWP > 0.5 and bestWR > 0.5:
 			print('  ** Both thresholds met! **')
 			break
 
+	# Build final QueryTree for display
+	orChildren = []
+	for clause in selectedClauses:
+		if len(clause) == 1:
+			orChildren.append(clause[0])
+		else:
+			orChildren.append(trees.QueryTree('AND', list(clause)))
+	query = trees.QueryTree('OR', orChildren)
 	print(f'\nFinal query ({len(selectedClauses)} clauses):')
-	query = trees.QueryTree('OR', selectedClauses)
 	print(f'  {query}')
-	calculateConfusionMatrix(query, spanCorpusImplicit, spanCorpusExplicit, spanCorpusNegative)
+
+	sum_tp = y_pred @ weighted_y_true
+	sum_pred = y_pred @ weights
+	wP = sum_tp / sum_pred if sum_pred > 0 else 0
+	wR = sum_tp / total_true_weight
+
+	print(f'  Weighted Precision: {wP:.3f}  Weighted Recall: {wR:.3f}')
