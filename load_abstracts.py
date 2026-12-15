@@ -41,7 +41,7 @@ def requestToSemanticScholar(dois, apiKey):
 def getAbstractsBySemanticScholar(papers: list[dict]):
 	todo = {p['DOI']: p for p in papers if p['DOI'] and not p.get('abstract', '')}
 	if not todo:
-		return
+		return False
 	print(f'Retrieve {len(todo)} abstracts.')
 
 	key = apiKeys.semanticScholarKey
@@ -50,17 +50,16 @@ def getAbstractsBySemanticScholar(papers: list[dict]):
 		if response.status_code == 403 and key:
 			print('Your API key is likely incorrect. Retry without API Key')
 			key = ''
-			continue
 
 		if response.status_code == 429 and key:
 			print('Too Many Requests with this key. Retry without API Key')
 			key = ''
-			continue
 
 		if response.status_code != 200:
 			print(response.text)
 			return False
-		break
+		else:
+			break
 
 	count = 0
 	data = response.json()
@@ -151,14 +150,13 @@ def getAbstractsBySpringerApi(papers: list[dict]):
 		time.sleep(1)
 
 	print(f'{success} abstracts are retrieved.')
-	return True
+	return success > 0
 
 
 if __name__ == '__main__':
 	inputFile = sys.argv[1]
 	items = json.load(open(inputFile, 'r', encoding="utf-8"))
 	for item in items:
-		print(item['id'])
 		item['title'] = springer2json.clean(item['title'])
 		item['container-title'] = springer2json.clean(item['container-title'])
 		if item.get('abstract', None) is None:
