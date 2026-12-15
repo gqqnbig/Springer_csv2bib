@@ -77,6 +77,69 @@ def pickTermsTopPrecision(poolSize: int, tdmPos, tdmNeg):
 	return top_indices
 
 
+def getRecallPrecision(formula, admPos, admNeg):
+	nPos = admPos.shape[0]
+	nNeg = admNeg.shape[0]
+
+	posHits = formula.evaluate(admPos).sum() if nPos > 0 else 0
+	negHits = formula.evaluate(admNeg).sum() if nNeg > 0 else 0
+	totalHits = posHits + negHits
+
+	recall = posHits / nPos if nPos > 0 else 1
+	precision = posHits / totalHits if totalHits > 0 else 0
+
+	return recall, precision
+
+
+def buildFormula(
+	atoms, admPos, admNeg,
+	bestRecallAtomIndices, bestPrecisionAtomIndices,
+	minRecall=0.8, minPrecision=0.8,
+):
+	# 1. Handle missing corpora / empty candidate pools
+	hasRecallPool = len(bestRecallAtomIndices) > 0
+	hasPrecisionPool = len(bestPrecisionAtomIndices) > 0
+
+	if not hasRecallPool and not hasPrecisionPool:
+		return None
+
+	# 2. Pick starting atom
+	if hasRecallPool:
+		formula = Atom(bestRecallAtomIndices[0], atoms)
+		recallCursor = 1
+		precisionCursor = 0
+	else:
+		formula = Atom(bestPrecisionAtomIndices[0], atoms)
+		recallCursor = 0
+		precisionCursor = 1
+
+	# 3. Iteratively refine formula until thresholds are met or pools are exhausted
+	while True:
+		recall, precision = getRecallPrecision(formula, admPos, admNeg)
+
+		recallOk =  recall >= minRecall
+		precisionOk = precision >= minPrecision
+
+		if not precisionOk:
+			if precisionCursor >= len(bestPrecisionAtomIndices):
+				break
+			nextAtom = Atom(bestPrecisionAtomIndices[precisionCursor], atoms)
+			precisionCursor += 1
+			formula = And(formula, nextAtom)
+
+		elif not recallOk:
+			if recallCursor >= len(bestRecallAtomIndices):
+				break
+			nextAtom = Atom(bestRecallAtomIndices[recallCursor], atoms)
+			recallCursor += 1
+			formula = Or(formula, nextAtom)
+        else:
+            return formula
+
+    print(f'No satisfying formula. Current best one is {formula}. Recall is {recall}. Precision is {precision}')
+	return None
+
+
 def buildQueryFromCorpora(poolSize: int, positiveCorpora: list[str] = [], negativeCorpora: list[str] = []):
 	"""
 	Public entry point: builds a search query (propositional formula) from document corpora.
@@ -111,7 +174,7 @@ def buildQueryFromCorpora(poolSize: int, positiveCorpora: list[str] = [], negati
 		seen.add(i)
 
 		parts = [f'{atoms[i]!r}']
-		recall = posHits[i] / nPos if nPos > 0 else 0
+		recall = posHits[i] / nPos if nPos > 0 else 1
 		parts.append(f'recall={recall:.3f}')
 		total = posHits[i] + negHits[i]
 		prec = posHits[i] / total if total > 0 else 0
