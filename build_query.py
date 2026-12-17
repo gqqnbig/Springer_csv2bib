@@ -39,6 +39,7 @@ def loadCorpus(folders):
 	:param folders: list of folder paths
 	:return: list of terms, document-term matrix, and list of doc counts per folder
 	"""
+	print('Loading corpus text')
 	allDocs = []
 	docCounts = []
 	for folder in folders:
@@ -46,6 +47,7 @@ def loadCorpus(folders):
 		allDocs.extend(' '.join(v) for v in corpus.values())
 		docCounts.append(len(corpus))
 
+	print('Encoding to matrix')
 	# possible term: Game of 24
 	vectorizer = CountVectorizer(ngram_range=(1, 3), binary=True, token_pattern=r'\w+')
 	tdm = vectorizer.fit_transform(allDocs)
@@ -56,6 +58,7 @@ def loadCorpus(folders):
 	terms = filterTerms(allTerms)
 	# print(f'Terms after filtering: {len(terms)}')
 
+	print('Shrinking')
 	vocab = vectorizer.vocabulary_
 	keepIndices = [vocab[t] for t in terms]
 	tdm = tdm[:, keepIndices].toarray().astype(bool)
@@ -64,7 +67,7 @@ def loadCorpus(folders):
 
 
 def greedyBuild(adm: np.ndarray, nPos: int, bestRecallAtomIndices: list, bestPrecisionAtomIndices: list, atoms,
-				targetRecall=0.9, targetPrecision=0.9, maxClauses=6):
+				targetRecall, targetPrecision, maxLeafAtoms=6):
 	if bestRecallAtomIndices:
 		t = search_trees.DocumentSearchAtom(bestRecallAtomIndices[0])
 		nextRecallIndex = 1
@@ -74,7 +77,7 @@ def greedyBuild(adm: np.ndarray, nPos: int, bestRecallAtomIndices: list, bestPre
 		nextRecallIndex = 0
 		nextPrecisionIndex = 1
 
-	while True:
+	while len(t.getLeaves()) < maxLeafAtoms:
 		recall, precision = t.getRecallPrecision(adm, nPos)
 		print(f'{t.toString(atoms)}, recall={recall:.3f}, precision={precision:.3f}')
 
@@ -136,13 +139,12 @@ def buildQueryFromCorpora(poolSize, positiveCorpora=[], negativeCorpora=[]):
 	:return: terms, adm, nPos, termIndices
 	"""
 	terms, adm, docCounts = loadCorpus(positiveCorpora + negativeCorpora)
+	print('atom-document matrix has been prepared.')
 	# adm: the first index is row, the second index is column.
 	nPos = sum(docCounts[:len(positiveCorpora)])
-	dst = search_trees.DocumentSearchAtom(87)
-	print(dst.search(adm))
-
-	print(dst.getRecallPrecision(adm, nPos))
-	# exit(0)
+	# dst = search_trees.DocumentSearchAtom(87)
+	# print(dst.search(adm))
+	# print(dst.getRecallPrecision(adm, nPos))
 
 	print(f'Atom-document matrix: {adm.shape} ({nPos} positive, {adm.shape[0] - nPos} negative docs)')
 
@@ -160,7 +162,8 @@ def buildQueryFromCorpora(poolSize, positiveCorpora=[], negativeCorpora=[]):
 		print('Negative corpora are missing. precision reduces to TP/TP, which is always 1. Precision calculation is skipped.')
 		bestPrecisionTermIndices = []
 
-	greedyBuild(adm, nPos, bestRecallTermIndices, bestPrecisionTermIndices, terms, targetRecall=0.97, targetPrecision=0.97)
+	tree = greedyBuild(adm, nPos, bestRecallTermIndices, bestPrecisionTermIndices, terms, targetRecall=0.9, targetPrecision=0.9)
+	print(tree)
 
 
 if __name__ == '__main__':
@@ -172,6 +175,7 @@ if __name__ == '__main__':
 
 	buildQueryFromCorpora(
 		poolSize,
-		positiveCorpora=[r'D:\systematic-mapping\corpora\Contain Puzzle', r'D:\systematic-mapping\corpora\Not contain Puzzle'],
-		negativeCorpora=[],
+		positiveCorpora=[r'D:\systematic-mapping\corpora\Contain Puzzle',
+						 r'D:\systematic-mapping\corpora\Not contain Puzzle'],
+		negativeCorpora=[r'B:\not in scope'],
 	)
