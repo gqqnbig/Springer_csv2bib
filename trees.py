@@ -27,17 +27,17 @@ class QueryTree:
 					h = h2
 		return h
 
-	def __str__(self) -> str:
-		s = ''
-		for i in range(len(self.children)):
-			if i > 0:
-				s += ' ' + self.operator + ' '
-
-			if isinstance(self.children[i], QueryTree):
-				s += '(' + str(self.children[i]) + ')'
-			else:
-				s += str(self.children[i])
-		return s
+	# def __str__(self) -> str:
+	# 	s = ''
+	# 	for i in range(len(self.children)):
+	# 		if i > 0:
+	# 			s += ' ' + self.operator + ' '
+	#
+	# 		if isinstance(self.children[i], QueryTree):
+	# 			s += '(' + str(self.children[i]) + ')'
+	# 		else:
+	# 			s += str(self.children[i])
+	# 	return s
 
 	def matches(self, text: str):
 		if self.operator.upper() == 'AND':

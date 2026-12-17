@@ -8,6 +8,7 @@ from sklearn.feature_extraction.text import CountVectorizer
 
 import ngram
 import trees
+import search_trees
 
 
 def filterTerms(terms):
@@ -61,44 +62,67 @@ def loadCorpus(folders):
 	return terms, tdm, docCounts
 
 
-def pickTermsTopRecall(poolSize: int, tdm):
-	nDocs = tdm.shape[0]
-	term_recall = tdm.sum(axis=0) / nDocs
-	top_indices = np.argsort(term_recall, descending=True)[:poolSize]
-	return top_indices
+def greedyBuild(adm: np.ndarray, nPos: int, bestRecallAtomIndices: list, bestPrecisionAtomIndices: list, atoms,
+				targetRecall=0.9, targetPrecision=0.9, maxClauses=6):
+	if bestRecallAtomIndices:
+		t = search_trees.DocumentSearchAtom(bestRecallAtomIndices[0])
+		nextRecallIndex = 1
+		nextPrecisionIndex = 0
+	else:
+		t = search_trees.DocumentSearchAtom(bestPrecisionAtomIndices[0])
+		nextRecallIndex = 0
+		nextPrecisionIndex = 1
 
+	while True:
+		recall, precision = t.getRecallPrecision(adm, nPos)
+		print(f'{t.toString(atoms)}, recall={recall:.3f}, precision={precision:.3f}')
 
-def pickTermsTopPrecision(poolSize: int, tdmPos, tdmNeg):
-	pos_hits = tdmPos.sum(axis=0)
-	neg_hits = tdmNeg.sum(axis=0)
-	total_hits = pos_hits + neg_hits
-	precision = np.divide(pos_hits, total_hits, out=np.zeros(len(pos_hits), dtype=float), where=total_hits > 0)
-	top_indices = np.argsort(precision, descending=True)[:poolSize]
-	return top_indices
+		if recall < targetRecall:
+			# pull a term from bestRecallTermIndices to increase recall
+			while nextRecallIndex < len(bestRecallAtomIndices):
+				at = search_trees.DocumentSearchAtom(bestRecallAtomIndices[nextRecallIndex])
+				nextRecallIndex += 1
+				if t.operator == 'OR':
+					t.children.append(at)
+					t1 = t
+				else:
+					t1 = search_trees.DocumentSearchFormula('OR', [t, at])
 
+				r, p = t1.getRecallPrecision(adm, nPos)
+				assert r >= recall
+				if r > recall:
+					t = t1
+					break
+				elif t.operator == 'OR':
+					t.children.pop()
+			else:
+				print(f'bestRecallAtomIndices has been exhausted, but recall can\'t reach the target value.')
+				return None
+		elif precision < targetPrecision:
+			# pull a term from bestPrecisionTermIndices to increase precision
+			while nextPrecisionIndex < len(bestPrecisionAtomIndices):
+				at = search_trees.DocumentSearchAtom(bestPrecisionAtomIndices[nextPrecisionIndex])
+				nextPrecisionIndex += 1
 
-def greedyBuild(tdm, nPos: int, bestRecallTermIndices, bestPrecisionTermIndices, terms):
-	top = 20
-	nNeg = tdm.shape[0] - nPos
-	pos_hits = tdm[:nPos].sum(axis=0) if nPos > 0 else np.zeros(tdm.shape[1])
-	neg_hits = tdm[nPos:].sum(axis=0) if nNeg > 0 else np.zeros(tdm.shape[1])
+				if t.operator == 'AND':
+					t.children.append(at)
+					t1 = 1
+				else:
+					t1 = search_trees.DocumentSearchFormula('AND', [t, at])
 
-	seen = set()
-	indices = list(bestRecallTermIndices[:top]) + list(bestPrecisionTermIndices[:top])
-	for i in indices:
-		if i in seen:
-			continue
-		seen.add(i)
+				r, p = at.getRecallPrecision(adm, nPos)
+				assert p >= precision
+				if p > precision:
+					t = t1
+					break
+				elif t.operator == 'AND':
+					t.children.pop()
+			else:
+				print(f'bestRecallAtomIndices has been exhausted, but recall can\'t reach the target value.')
+				return None
 
-		parts = [f'{terms[i]!r}']
-		recall = pos_hits[i] / nPos if nPos > 0 else 0
-		parts.append(f'recall={recall:.3f}')
-		total = pos_hits[i] + neg_hits[i]
-		prec = pos_hits[i] / total if total > 0 else 0
-		parts.append(f'precision={prec:.3f}')
-		# parts.append(f'pos={pos_hits[i]}')
-		# parts.append(f'neg={neg_hits[i]}')
-		print(", ".join(parts))
+		else:
+			return t
 
 
 def buildQueryFromCorpora(poolSize, positiveCorpora=[], negativeCorpora=[]):
@@ -108,27 +132,34 @@ def buildQueryFromCorpora(poolSize, positiveCorpora=[], negativeCorpora=[]):
 	:param poolSize: number of top terms to return
 	:param positiveCorpora: list of folder paths for positive documents
 	:param negativeCorpora: list of folder paths for negative documents
-	:return: terms, tdm, nPos, termIndices
+	:return: terms, adm, nPos, termIndices
 	"""
-	terms, tdm, docCounts = loadCorpus(positiveCorpora + negativeCorpora)
+	terms, adm, docCounts = loadCorpus(positiveCorpora + negativeCorpora)
+	# adm: the first index is row, the second index is column.
 	nPos = sum(docCounts[:len(positiveCorpora)])
-	print(f'Term-document matrix: {tdm.shape} ({nPos} positive, {tdm.shape[0] - nPos} negative docs)')
+	dst = search_trees.DocumentSearchAtom(87)
+	print(dst.search(adm))
+
+	print(dst.getRecallPrecision(adm, nPos))
+	# exit(0)
+
+	print(f'Atom-document matrix: {adm.shape} ({nPos} positive, {adm.shape[0] - nPos} negative docs)')
 
 	if positiveCorpora:
 		# Rank terms by recall on positive documents
-		bestRecallTermIndices = pickTermsTopRecall(poolSize, tdm[:nPos])
+		bestRecallTermIndices = search_trees.pickAtomsTopRecall(poolSize, adm, nPos)
 	else:
 		print('Positive corpora are missing. Dividing by 0 to get recall. Recall calculation is skipped.')
 		bestRecallTermIndices = []
 
 	if negativeCorpora:
 		# Rank terms by precision (high positive hit rate, low negative hit rate)
-		bestPrecisionTermIndices = pickTermsTopPrecision(poolSize, tdm[:nPos], tdm[nPos:])
+		bestPrecisionTermIndices = search_trees.pickAtomsTopPrecision(poolSize, adm, nPos)
 	else:
 		print('Negative corpora are missing. precision reduces to TP/TP, which is always 1. Precision calculation is skipped.')
 		bestPrecisionTermIndices = []
 
-	greedyBuild(tdm, nPos, bestRecallTermIndices, bestPrecisionTermIndices, terms)
+	greedyBuild(adm, nPos, bestRecallTermIndices, bestPrecisionTermIndices, terms, targetRecall=0.97, targetPrecision=0.97)
 
 
 if __name__ == '__main__':
