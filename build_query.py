@@ -56,7 +56,8 @@ def loadCorpus(folders):
 	terms = filterTerms(allTerms)
 	# print(f'Terms after filtering: {len(terms)}')
 
-	keepIndices = [allTerms.index(t) for t in terms]
+	vocab = vectorizer.vocabulary_
+	keepIndices = [vocab[t] for t in terms]
 	tdm = tdm[:, keepIndices].toarray().astype(bool)
 
 	return terms, tdm, docCounts
