@@ -110,11 +110,11 @@ def greedyBuild(adm: np.ndarray, nPos: int, bestRecallAtomIndices: list, bestPre
 
 				if t.operator == 'AND':
 					t.children.append(at)
-					t1 = 1
+					t1 = t
 				else:
 					t1 = search_trees.DocumentSearchFormula('AND', [t, at])
 
-				r, p = at.getRecallPrecision(adm, nPos)
+				r, p = t.getRecallPrecision(adm, nPos)
 				assert p >= precision
 				if p > precision:
 					t = t1
