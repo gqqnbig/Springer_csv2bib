@@ -3,6 +3,7 @@ import re
 import sys
 
 import numpy as np
+from plum import dispatch
 from sklearn.feature_extraction.text import CountVectorizer
 
 import ngram
@@ -34,18 +35,20 @@ def filterTerms(terms):
 	return filtered
 
 
-def loadCorpus(folders):
+def loadCorpus(folders: list) -> tuple[list, np.ndarray, list[list]]:
 	"""
-	:param folders: list of folder paths
-	:return: list of terms, document-term matrix, and list of doc counts per folder
+	:param folders: list of string or list of tuple.
+			If the element is a tuple, a first element if the folder path, the second element is the weight of this corpus.
+	:return: list of terms, document-term matrix
+	 		list of doc names per folder
 	"""
 	# print('Loading corpus text')
 	allDocs = []
-	docCounts = []
+	docNames = []
 	for folder in folders:
 		corpus = ngram.loadDocuments(pathlib.Path(folder))
 		allDocs.extend(' '.join(v) for v in corpus.values())
-		docCounts.append(len(corpus))
+		docNames.append(list(corpus.keys()))
 
 	# print('Encoding to matrix')
 	# possible term: Game of 24
@@ -63,7 +66,7 @@ def loadCorpus(folders):
 	keepIndices = [vocab[t] for t in terms]
 	tdm = tdm[:, keepIndices].toarray().astype(bool)
 
-	return terms, tdm, docCounts
+	return terms, tdm, docNames
 
 
 def getRecallNp(hitsInPositiveDocs: np.ndarray, ap: int, zeroDivision=1):
@@ -239,7 +242,7 @@ def buildOrFormula(adm: np.ndarray, nPos: int, formulas: list, atoms, targetReca
 
 	while len(t.getLeaves()) < maxLeafAtoms:
 		recall, precision = t.getRecallPrecision(adm, nPos)
-		print(f'{t.toString(atoms)}, recall={recall:.3f}, precision={precision:.3f}')
+		# print(f'{t.toString(atoms)}, recall={recall:.3f}, precision={precision:.3f}')
 
 		if recall >= targetRecall and precision >= targetPrecision:
 			return t
@@ -352,24 +355,40 @@ def buildQueryFromCorpora(poolSize, positiveCorpora=[], negativeCorpora=[]):
 		t = buildOrFormula(adm, nPos, andFormulas, atoms, 0.9, 0.5, startingFormulaIndex=i)
 		if t is not None:
 			r, p = t.getRecallPrecision(adm, nPos)
-			print(f'found {t.toString(atoms)}\trecall={r:.3f}, precision={p:.3f}')
+			print('found')
+			t.explain(adm, nPos, atoms)
+			print()
 
 
+@dispatch
 def explainSingleAtom(atom: str, positiveCorpora, negativeCorpora):
-	atoms, adm, docCounts = loadCorpus(positiveCorpora + negativeCorpora)
+	atoms, adm, docNames = loadCorpus(positiveCorpora + negativeCorpora)
 	# print('atom-document matrix has been prepared.')
 	# adm: the first index is row, the second index is column.
-	nPos = sum(docCounts[:len(positiveCorpora)])
+	nPos = len([y for x in docNames[:len(positiveCorpora)] for y in x])
 
 	i = atoms.index(atom)
-	totalHits = adm[:, i].sum()
-
 	t = search_trees.DocumentSearchAtom(i)
-	r, p = t.getRecallPrecision(adm, nPos)
-	print(f'{t.toString(atoms)}\trecall={r:.3f}, precision={p:.3f}')
+	t.explain(adm, nPos, atoms, [y for x in docNames for y in x])
 
-	print(f'Recall: among {nPos} positive documents in {', '.join(positiveCorpora)}, the word {atom!r} can identify {nPos * r :n} documents.')
-	print(f'Precision: the word {atom!r} matches {totalHits} documents and {totalHits * p :n} are in either {' or '.join(positiveCorpora)}.')
+
+@dispatch
+def explainSingleAtom(atom: str, weightedCorpora: list):
+	"""
+
+	:param atom:
+	:param weightedCorpora: folder name and weight
+	:return:
+	"""
+	atoms, adm, docNames = loadCorpus([item[0] for item in weightedCorpora])
+	# adm: the first index is row (documents), the second index is column (atoms).
+	weights = []
+	for i in range(len(weightedCorpora)):
+		weights.extend([weightedCorpora[i][1]] * len(docNames[i]))
+
+	i = atoms.index(atom)
+	t = search_trees.DocumentSearchAtom(i)
+	t.explain(adm, weights, atoms, [y for x in docNames for y in x])
 
 
 if __name__ == '__main__':
@@ -379,13 +398,11 @@ if __name__ == '__main__':
 	except:
 		poolSize = 200
 
-	# explainSingleAtom(
-	# 	'highly',
-	# 	positiveCorpora=[r'D:\systematic-mapping\corpora\Contain Puzzle',
-	# 					 r'D:\systematic-mapping\corpora\Not contain Puzzle'],
-	# 	negativeCorpora=[r'B:\not in scope'],
-	# )
-	# exit(0)
+	explainSingleAtom('computational',
+					  [(r'D:\systematic-mapping\corpora\Contain Puzzle', 1),
+					   (r'D:\systematic-mapping\corpora\Not contain Puzzle', 1),
+					   (r'B:\not in scope', -1)])
+	exit(0)
 
 	buildQueryFromCorpora(
 		poolSize,
