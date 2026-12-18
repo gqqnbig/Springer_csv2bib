@@ -6,6 +6,24 @@ from plum import dispatch
 import trees
 
 
+class TermDocumentMatrix:
+	def __init__(self, atoms, adm, weights):
+		self.atoms = atoms
+		self.matrix = adm
+		self.documentWeights = weights
+
+	def getWeightedSum(self, mask) -> np.ndarray:
+		"""
+
+		:param mask:
+		:return: a matrix
+		"""
+		# documentWeights is 1 by N (N: number of documents)
+		# matrix is N by M (M: number of atoms)
+		# the result is 1 by M
+		return self.documentWeights[mask] @ self.matrix[mask]
+
+
 def getRecall(tp, ap, zeroDivision=1):
 	"""
 
@@ -65,19 +83,20 @@ class DocumentSearchFormula(trees.QueryTree):
 			s = '(' + s + ')'
 		return s
 
-	def explain(self, corpus: np.ndarray, weights: np.ndarray, atoms, docNames: list = None):
-		matches = self.search(corpus)
-		mask = weights > 0
-		truePositives = matches[mask] @ weights[mask]
-		positiveDocs = weights[mask].sum()
-		mask = weights < 0
-		falsePositives = -(matches[mask] @ weights[mask])
+	def explain(self, corpus: TermDocumentMatrix, docNames: list = None):
+		matches = self.search(corpus.matrix)
+		mask = corpus.documentWeights > 0
+		truePositives = matches[mask] @ corpus.documentWeights[mask]
+
+		positiveDocs = corpus.documentWeights[mask].sum()
+		mask = corpus.documentWeights < 0
+		falsePositives = -(matches[mask] @ corpus.documentWeights[mask])
 
 		predictedPositives = truePositives + falsePositives
 
 		r = getRecall(truePositives, positiveDocs)
 		p = getPrecision(truePositives, predictedPositives)
-		print(f'{self.toString(atoms)}\trecall={r:.3f}, precision={p:.3f}')
+		print(f'{self.toString(corpus.atoms)}\trecall={r:.3f}, precision={p:.3f}')
 
 		print(f'Recall: among {positiveDocs} positive documents, this query can identify {positiveDocs * r :g} documents.')
 		print(f'Precision: this query matches {matches.sum()} documents in total and wrongly matches {matches.sum() - truePositives} negative documents.')
