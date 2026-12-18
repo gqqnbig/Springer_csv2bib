@@ -14,7 +14,9 @@ import search_trees
 def filterTerms(terms):
 	forbiddenAnywhere = ['large', 'language', 'model', 'llm', 'llms',
 						 'all',  # probably 'all rights reserved'
-						 'can', 'across'
+						 'elsevier', 'conference',
+						 'can', 'across',
+						 'puzzle'
 						 ]
 	forbiddenStartEnd = [r'\w{1,2}',  # stop words
 						 'and', 'the', 'for', 'into',
@@ -143,103 +145,108 @@ def sortAtomsByPrecision(admm: search_trees.TermDocumentMatrix, minRecall: float
 	return sorted_valid
 
 
+def greedyFindNextAnd(adm: search_trees.TermDocumentMatrix, currentTree, minRecall, atoms, startingAtomIndex):
+	_, bestP = currentTree.getRecallPrecision(adm.matrix, adm.documentWeights)
+	# Adding new terms must improve the current tree
+	bestAtomIndex = None
+	for i in range(startingAtomIndex, len(atoms)):
+		at = search_trees.DocumentSearchAtom(atoms[i])
+		if currentTree.operator == 'AND':
+			currentTree.children.append(at)
+			r, p = currentTree.getRecallPrecision(adm.matrix, adm.documentWeights)
+			currentTree.children.pop()
+		else:
+			t1 = search_trees.DocumentSearchFormula('AND', [currentTree, at])
+			r, p = t1.getRecallPrecision(adm.matrix, adm.documentWeights)
+		if r < minRecall:
+			continue
+		if p > bestP:
+			bestP = p
+			bestAtomIndex = i
 
-def buildAndFormulas(adm: search_trees.TermDocumentMatrix, atomIndices: list, targetRecall, targetPrecision, startingAtomIndex=0, maxLeafAtoms=6):
+	return bestAtomIndex
+
+
+def greedyFindNextOr(adm: search_trees.TermDocumentMatrix, currentTree, minPrecision, formulas: list, startingFormulaIndex):
+	bestR, _ = currentTree.getRecallPrecision(adm.matrix, adm.documentWeights)
+	# Adding new terms must improve the current tree
+	bestFormulaIndex = None
+	for i in range(startingFormulaIndex, len(formulas)):
+		formula = formulas[i]
+
+		if currentTree.operator == 'OR':
+			currentTree.children.append(formula)
+			r, p = currentTree.getRecallPrecision(adm.matrix, adm.documentWeights)
+			# print(f'Trying {t.toString(atoms)}, recall={r:.3f}, precision={p:.3f}')
+			currentTree.children.pop()
+		else:
+			t1 = search_trees.DocumentSearchFormula('OR', [currentTree, formula])
+			r, p = t1.getRecallPrecision(adm.matrix, adm.documentWeights)
+		if p < minPrecision:
+			continue
+		if r > bestR:
+			bestR = r
+			bestFormulaIndex = i
+
+	return bestFormulaIndex
+
+
+def buildAndFormulas(adm: search_trees.TermDocumentMatrix, atomIndices: list, minRecall, startingAtomIndex=0, maxLeafAtoms=6):
 	"""
 	'and' increases precision and reduces recall.
 	"""
 	remaining = list(atomIndices)
-	t = search_trees.DocumentSearchAtom(remaining[startingAtomIndex])
+	tree = search_trees.DocumentSearchAtom(remaining[startingAtomIndex])
+	del remaining[startingAtomIndex]
 
-	while len(t.getLeaves()) < maxLeafAtoms:
-		recall, precision = t.getRecallPrecision(adm.matrix, adm.documentWeights)
-		# print(f'{t.toString(adm.atoms)}, recall={recall:.3f}, precision={precision:.3f}')
+	recall, precision = tree.getRecallPrecision(adm.matrix, adm.documentWeights)
+	if recall < minRecall:
+		# Adding an AND atom never increases recall.
+		return None
 
-		if recall < targetRecall:
-			# Adding an AND atom never increases recall.
-			return None
-		if precision >= targetPrecision:
-			return t
-
-		# Greedy: try every remaining atom and pick the one that increases precision the most
-		bestP = precision
-		bestAtomIndex = None
-		for i in range(startingAtomIndex, len(remaining)):
-			at = search_trees.DocumentSearchAtom(remaining[i])
-			if t.operator == 'AND':
-				t.children.append(at)
-				r, p = t.getRecallPrecision(adm.matrix, adm.documentWeights)
-				t.children.pop()
-			else:
-				t1 = search_trees.DocumentSearchFormula('AND', [t, at])
-				r, p = t1.getRecallPrecision(adm.matrix, adm.documentWeights)
-			if r < targetRecall:
-				continue
-			if p > bestP:
-				bestP = p
-				bestAtomIndex = i
-
-		if bestAtomIndex is None:
-			# print(f'No remaining atom can increase precision beyond {precision:.3f}.')
-			return None
-
-		at = search_trees.DocumentSearchAtom(remaining[bestAtomIndex])
-		if t.operator == 'AND':
-			t.children.append(at)
+	while len(tree.getLeaves()) < maxLeafAtoms:
+		nextAtomIndex = greedyFindNextAnd(adm, tree, minRecall, remaining, startingAtomIndex)
+		if nextAtomIndex is None:
+			break
+		at = search_trees.DocumentSearchAtom(remaining[nextAtomIndex])
+		if tree.operator == 'AND':
+			tree.children.append(at)
 		else:
-			t = search_trees.DocumentSearchFormula('AND', [t, at])
-		del remaining[bestAtomIndex]
-	return None
+			tree = search_trees.DocumentSearchFormula('AND', [tree, at])
+		r, p = tree.getRecallPrecision(adm.matrix, adm.documentWeights)
+		print(f'tree is built: {tree.toString(adm.atoms)}. recall={r:.3f}, precision={p:.3f}')
+		del remaining[nextAtomIndex]
+	return tree
 
 
-def buildOrFormula(adm: search_trees.TermDocumentMatrix, formulas: list, targetRecall, targetPrecision, startingFormulaIndex=0, maxLeafAtoms=6):
-	t = formulas[startingFormulaIndex]
-	worklist = list(formulas)
+def buildOrFormula(adm: search_trees.TermDocumentMatrix, formulas: list, minPrecision, startingFormulaIndex=0, maxLeafAtoms=6):
+	remaining = list(formulas)
+	tree = remaining[startingFormulaIndex]
+	del remaining[startingFormulaIndex]
 
-	while len(t.getLeaves()) < maxLeafAtoms:
-		recall, precision = t.getRecallPrecision(adm.matrix, adm.documentWeights)
-		# print(f'{t.toString(atoms)}, recall={recall:.3f}, precision={precision:.3f}')
+	# Precision can go up or down.
+	# if precision< minPrecision:
+	# 	return None
 
-		if precision < targetPrecision:
-			return None
-		if recall >= targetRecall:
-			return t
+	while len(tree.getLeaves()) < maxLeafAtoms:
+		nextFormulaIndex = greedyFindNextOr(adm, tree, minPrecision, remaining, startingFormulaIndex)
+		if nextFormulaIndex is None:
+			break
 
-		# Greedy: try every remaining formula and pick the one that increases recall the most
-		bestR = recall
-		bestFomula = None
-		idx = -1
-		for i in range(startingFormulaIndex + 1, len(worklist)):
-			formula = worklist[i]
-			if formula is None:
-				continue
-
-			if t.operator == 'OR':
-				t.children.append(formula)
-				r, p = t.getRecallPrecision(adm.matrix, adm.documentWeights)
-				# print(f'Trying {t.toString(atoms)}, recall={r:.3f}, precision={p:.3f}')
-				t.children.pop()
-			else:
-				t1 = search_trees.DocumentSearchFormula('OR', [t, formula])
-				r, p = t1.getRecallPrecision(adm.matrix, adm.documentWeights)
-			# print(f'Trying {t1.toString(atoms)}, recall={r:.3f}, precision={p:.3f}')
-			if p < targetPrecision:
-				continue
-			if r > bestR:
-				bestR = r
-				bestFomula = formula
-				idx = i
-
-		if bestFomula is None:
-			# print(f'No other formula can increase precision beyond {targetRecall:.3f}.')
-			return None
-
-		if t.operator == 'OR':
-			t.children.append(bestFomula)
+		if tree.operator == 'OR':
+			tree.children.append(remaining[nextFormulaIndex])
 		else:
-			t = search_trees.DocumentSearchFormula('OR', [t, bestFomula])
-		worklist[idx] = None
-	return None
+			tree = search_trees.DocumentSearchFormula('OR', [tree, remaining[nextFormulaIndex]])
+
+		r, p = tree.getRecallPrecision(adm.matrix, adm.documentWeights)
+		# print(f'tree is built: {tree.toString(adm.atoms)}. recall={r:.3f}, precision={p:.3f}')
+		del remaining[nextFormulaIndex]
+
+	recall, precision = tree.getRecallPrecision(adm.matrix, adm.documentWeights)
+	if precision >= minPrecision:
+		return tree
+	else:
+		return None
 
 
 def _removeSameAtoms(formulas: list[search_trees.DocumentSearchFormula]):
@@ -285,7 +292,7 @@ def buildQueryFromCorpora(poolSize, weightedCorpora, targetPrecision=0.52, targe
 
 	if bestRecallTermIndices:
 		for i in range(len(bestRecallTermIndices)):
-			t = buildAndFormulas(adm, bestRecallTermIndices, targetRecall * decay * decay, randomGuessPrecision, startingAtomIndex=i)
+			t = buildAndFormulas(adm, bestRecallTermIndices, targetRecall * decay * decay, startingAtomIndex=i)
 			if t is not None:
 				r, p = t.getRecallPrecision(adm.matrix, adm.documentWeights)
 				print(f'found {t.toString(atoms)}\trecall={r:.3f}, precision={p:.3f}')
@@ -306,42 +313,17 @@ def buildQueryFromCorpora(poolSize, weightedCorpora, targetPrecision=0.52, targe
 	andFormulas = _removeSameAtoms(andFormulas)
 	andFormulas = andFormulas[:poolSize]
 
+	queries = []
 	for i in range(len(andFormulas)):
-		t = buildOrFormula(adm, andFormulas, targetRecall * decay, targetPrecision * decay, startingFormulaIndex=i)
+		t = buildOrFormula(adm, andFormulas, targetPrecision * decay, startingFormulaIndex=i)
 		if t is not None:
-			print('found')
-			t.explain(adm)
-			print()
+			queries.append(t)
 
-	return
-	if bestPrecisionTermIndices:
-		for i in range(len(bestPrecisionTermIndices)):
-			t = buildAndFormulas(adm, bestPrecisionTermIndices, targetRecall * decay * decay, targetPrecision * decay * decay, startingAtomIndex=i)
-			if t is not None:
-				r, p = t.getRecallPrecision(adm.matrix, adm.documentWeights)
-				print(f'found {t.toString(atoms)}\trecall={r:.3f}, precision={p:.3f}')
-				andFormulas.append(t)
-
-		print(f'{len(andFormulas)} and-formulas')
-	else:
-		logger.info('High precision atoms are empty.')
-		print('Negative corpora are missing. precision reduces to TP/TP, which is always 1. Precision calculation is skipped.')
-
-	# x = atoms[bestPrecisionTermIndices[0]]
-	# print(f'Top precision atom: {x}')
-	# for folder in positiveCorpora:
-	# 	corpus = ngram.loadDocuments(pathlib.Path(folder))
-	# 	for file, content in corpus.items():
-	# 		if x in ' '.join(content):
-	# 			print(file)
-	# exit(0)
-
-	if bestRecallTermIndices:
-		# Rank atoms by recall on positive documents
-		andFormulas.extend([search_trees.DocumentSearchAtom(i) for i in bestRecallTermIndices])
-	else:
-		logger.info('High recall atoms are empty.')
-		print('Positive corpora are missing. Dividing by 0 to get recall. Recall calculation is skipped.')
+	print(f'Found {len(queries)} queries')
+	queries = sorted(queries, reverse=True, key=lambda f: sum(f.getRecallPrecision(adm.matrix, adm.documentWeights)))
+	for q in queries:
+		q.explain(adm)
+		print()
 
 
 def _explainSingleAtomCore(atom: str, atoms, adm, weights, docNames):
