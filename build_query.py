@@ -92,7 +92,7 @@ def getPrecisionNp(hitsInPositiveDocs: np.ndarray, totalHits: np.ndarray, zeroDi
 	return out
 
 
-def pickAtomsTopRecall(poolSize: int, adm: search_trees.TermDocumentMatrix, minPrecision: float) -> list:
+def sortAtomsByRecall(adm: search_trees.TermDocumentMatrix, minPrecision: float) -> list:
 	"""
 
 	:param poolSize:
@@ -115,10 +115,17 @@ def pickAtomsTopRecall(poolSize: int, adm: search_trees.TermDocumentMatrix, minP
 
 	valid_indices = np.where(precision >= minPrecision)[0]
 	sorted_valid = valid_indices[np.argsort(recall[valid_indices], descending=True)]
-	return sorted_valid[:poolSize].tolist()
+	return sorted_valid
 
 
-def pickAtomsTopPrecision(poolSize: int, admm: search_trees.TermDocumentMatrix, minRecall: float) -> list:
+def sortAtomsByPrecision(admm: search_trees.TermDocumentMatrix, minRecall: float) -> list:
+	"""
+
+	:param admm:
+	:param minRecall: The caller should specify a min recall.
+					Otherwise this function may return very unique phrases that appears in the positive corpora.
+	:return:
+	"""
 	mask = admm.documentWeights < 0
 	if not mask.any():
 		return []
@@ -128,12 +135,12 @@ def pickAtomsTopPrecision(poolSize: int, admm: search_trees.TermDocumentMatrix, 
 	truePositives = admm.getWeightedSum(mask)
 	positiveDocs = admm.documentWeights[mask].sum()
 
-	recall = getRecallNp(truePositives, positiveDocs)
 	precision = getPrecisionNp(truePositives, truePositives + falsePositives)
 
+	recall = getRecallNp(truePositives, positiveDocs)
 	valid_indices = np.where(recall >= minRecall)[0]
 	sorted_valid = valid_indices[np.argsort(precision[valid_indices], descending=True)]
-	return sorted_valid[:poolSize].tolist()
+	return sorted_valid
 
 
 def greedyBuild(adm: np.ndarray, nPos: int, bestRecallAtomIndices: list, bestPrecisionAtomIndices: list, atoms,
@@ -199,26 +206,28 @@ def greedyBuild(adm: np.ndarray, nPos: int, bestRecallAtomIndices: list, bestPre
 			return t
 
 
-def buildAndFormulas(adm: search_trees.TermDocumentMatrix, bestPrecisionAtomIndices: list, targetRecall, targetPrecision, startingAtomIndex=0, maxLeafAtoms=6):
+def buildAndFormulas(adm: search_trees.TermDocumentMatrix, atomIndices: list, targetRecall, targetPrecision, startingAtomIndex=0, maxLeafAtoms=6):
 	"""
 	'and' increases precision and reduces recall.
 	"""
-	t = search_trees.DocumentSearchAtom(bestPrecisionAtomIndices[startingAtomIndex])
-	remaining = set(bestPrecisionAtomIndices)
-	remaining.remove(bestPrecisionAtomIndices[startingAtomIndex])
+	remaining = list(atomIndices)
+	t = search_trees.DocumentSearchAtom(remaining[startingAtomIndex])
 
 	while len(t.getLeaves()) < maxLeafAtoms:
 		recall, precision = t.getRecallPrecision(adm.matrix, adm.documentWeights)
-		# print(f'{t.toString(atoms)}, recall={recall:.3f}, precision={precision:.3f}')
+		# print(f'{t.toString(adm.atoms)}, recall={recall:.3f}, precision={precision:.3f}')
 
-		if precision >= targetPrecision and recall >= targetRecall:
+		if recall < targetRecall:
+			# Adding an AND atom never increases recall.
+			return None
+		if precision >= targetPrecision:
 			return t
 
 		# Greedy: try every remaining atom and pick the one that increases precision the most
 		bestP = precision
-		bestIdx = -1
-		for atomIdx in remaining:
-			at = search_trees.DocumentSearchAtom(atomIdx)
+		bestAtomIndex = None
+		for i in range(startingAtomIndex, len(remaining)):
+			at = search_trees.DocumentSearchAtom(remaining[i])
 			if t.operator == 'AND':
 				t.children.append(at)
 				r, p = t.getRecallPrecision(adm.matrix, adm.documentWeights)
@@ -230,18 +239,18 @@ def buildAndFormulas(adm: search_trees.TermDocumentMatrix, bestPrecisionAtomIndi
 				continue
 			if p > bestP:
 				bestP = p
-				bestIdx = atomIdx
+				bestAtomIndex = i
 
-		if bestIdx == -1:
+		if bestAtomIndex is None:
 			# print(f'No remaining atom can increase precision beyond {precision:.3f}.')
 			return None
 
-		at = search_trees.DocumentSearchAtom(bestIdx)
+		at = search_trees.DocumentSearchAtom(remaining[bestAtomIndex])
 		if t.operator == 'AND':
 			t.children.append(at)
 		else:
 			t = search_trees.DocumentSearchFormula('AND', [t, at])
-		remaining.remove(bestIdx)
+		del remaining[bestAtomIndex]
 	return None
 
 
@@ -253,7 +262,9 @@ def buildOrFormula(adm: search_trees.TermDocumentMatrix, formulas: list, targetR
 		recall, precision = t.getRecallPrecision(adm.matrix, adm.documentWeights)
 		# print(f'{t.toString(atoms)}, recall={recall:.3f}, precision={precision:.3f}')
 
-		if recall >= targetRecall and precision >= targetPrecision:
+		if precision < targetPrecision:
+			return None
+		if recall >= targetRecall:
 			return t
 
 		# Greedy: try every remaining formula and pick the one that increases recall the most
@@ -389,9 +400,47 @@ def buildQueryFromCorpora(poolSize, weightedCorpora, targetPrecision=0.52, targe
 	docWeights = np.array(docWeights)
 
 	adm = search_trees.TermDocumentMatrix(atoms, matrix, docWeights)
-	andFormulas:list[search_trees.DocumentSearchFormula] = []
-	# Rank atoms by precision
-	bestPrecisionTermIndices = pickAtomsTopPrecision(poolSize, adm, targetRecall * decay * decay)
+	andFormulas: list[search_trees.DocumentSearchFormula] = []
+
+	randomGuessPrecision = (docWeights > 0).sum() / len(docWeights)
+	randomGuessPrecision = 1 - (1 - randomGuessPrecision) * 0.9
+	# Best recall atoms must do better than random guess.
+	bestRecallTermIndices = sortAtomsByRecall(adm, randomGuessPrecision)
+	bestRecallTermIndices = bestRecallTermIndices[:poolSize].tolist()
+	# for i in bestRecallTermIndices:
+	# 	print(adm.atoms[i])
+
+	if bestRecallTermIndices:
+		for i in range(len(bestRecallTermIndices)):
+			t = buildAndFormulas(adm, bestRecallTermIndices, targetRecall * decay * decay, randomGuessPrecision, startingAtomIndex=i)
+			if t is not None:
+				r, p = t.getRecallPrecision(adm.matrix, adm.documentWeights)
+				print(f'found {t.toString(atoms)}\trecall={r:.3f}, precision={p:.3f}')
+				andFormulas.append(t)
+
+		print(f'{len(andFormulas)} and-formulas')
+	else:
+		logger.info('High precision atoms are empty.')
+		print('Negative corpora are missing. precision reduces to TP/TP, which is always 1. Precision calculation is skipped.')
+
+	# It's OK to give me unique phrases, as long as they appear in at least 3 documents.
+	bestPrecisionTermIndices = sortAtomsByPrecision(adm, 3.0 / (docWeights > 0).sum())
+	bestPrecisionTermIndices = bestPrecisionTermIndices[:poolSize].tolist()
+	andFormulas.extend([search_trees.DocumentSearchAtom(i) for i in bestPrecisionTermIndices])
+
+	print('Combining to OR-formulas')
+	andFormulas = sorted(andFormulas, reverse=True, key=lambda e: e.getRecallPrecision(adm.matrix, adm.documentWeights)[0])
+	andFormulas = _removeSameAtoms(andFormulas)
+	andFormulas = andFormulas[:poolSize]
+
+	for i in range(len(andFormulas)):
+		t = buildOrFormula(adm, andFormulas, targetRecall * decay, targetPrecision * decay, startingFormulaIndex=i)
+		if t is not None:
+			print('found')
+			t.explain(adm)
+			print()
+
+	return
 	if bestPrecisionTermIndices:
 		for i in range(len(bestPrecisionTermIndices)):
 			t = buildAndFormulas(adm, bestPrecisionTermIndices, targetRecall * decay * decay, targetPrecision * decay * decay, startingAtomIndex=i)
@@ -414,25 +463,12 @@ def buildQueryFromCorpora(poolSize, weightedCorpora, targetPrecision=0.52, targe
 	# 			print(file)
 	# exit(0)
 
-	bestRecallTermIndices = pickAtomsTopRecall(poolSize, adm, 0.3)
 	if bestRecallTermIndices:
 		# Rank atoms by recall on positive documents
 		andFormulas.extend([search_trees.DocumentSearchAtom(i) for i in bestRecallTermIndices])
 	else:
 		logger.info('High recall atoms are empty.')
 		print('Positive corpora are missing. Dividing by 0 to get recall. Recall calculation is skipped.')
-
-	print('Combining to OR-formulas')
-	andFormulas = sorted(andFormulas, reverse=True, key=lambda e: e.getRecallPrecision(adm.matrix, adm.documentWeights)[0])
-	andFormulas = _removeSameAtoms(andFormulas)
-	andFormulas = andFormulas[:poolSize]
-
-	for i in range(len(andFormulas)):
-		t = buildOrFormula(adm, andFormulas, 0.9, 0.5, startingFormulaIndex=i)
-		if t is not None:
-			print('found')
-			t.explain(adm)
-			print()
 
 
 def _explainSingleAtomCore(atom: str, atoms, adm, weights, docNames):
