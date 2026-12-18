@@ -26,31 +26,6 @@ def getPrecision(tp, dp, zeroDivision=1):
 	return tp / dp if dp > 0 else zeroDivision
 
 
-def pickAtomsTopRecall(poolSize: int, adm, positiveDocs) -> list:
-	"""
-
-	:param poolSize:
-	:param adm: the first index is row, the second index is column.
-	:param positiveDocs:
-	:return:
-	"""
-	adm = adm[:positiveDocs]
-	term_recall = adm.sum(axis=0) / positiveDocs
-	top_indices = np.argsort(term_recall, descending=True)[:poolSize]
-	return list(top_indices)
-
-
-def pickAtomsTopPrecision(poolSize: int, adm, positiveDocs):
-	tdmPos = adm[:positiveDocs]
-	tdmNeg = adm[positiveDocs:]
-	pos_hits = tdmPos.sum(axis=0)
-	neg_hits = tdmNeg.sum(axis=0)
-	total_hits = pos_hits + neg_hits
-	precision = np.divide(pos_hits, total_hits, out=np.zeros(len(pos_hits), dtype=float), where=total_hits > 0)
-	top_indices = np.argsort(precision, descending=True)[:poolSize]
-	return top_indices
-
-
 class DocumentSearchFormula(trees.QueryTree):
 	"""
 	A formula can be a complex formula connected by 'AND' or 'OR', or
@@ -88,6 +63,28 @@ class DocumentSearchFormula(trees.QueryTree):
 		if len(self.children) > 1:
 			s = '(' + s + ')'
 		return s
+
+	def explain(self, corpus: np.ndarray, positiveDocs, atoms, docNames: list = None):
+		matches = self.search(corpus)
+		truePositives = np.sum(matches[:positiveDocs])
+		predictedPositives = np.sum(matches)
+
+		r = getRecall(truePositives, positiveDocs)
+		p = getPrecision(truePositives, predictedPositives)
+		print(f'{self.toString(atoms)}\trecall={r:.3f}, precision={p:.3f}')
+
+		print(f'Recall: among {positiveDocs} positive documents, this query can identify {positiveDocs * r :g} documents.')
+		print(f'Precision: this query matches {matches.sum()} documents in total and wrongly matches {matches.sum() - truePositives} negative documents.')
+
+		if docNames is not None:
+			docNames = np.asarray(docNames)
+			matchedPos = docNames[:positiveDocs][matches[:positiveDocs]]
+			matchedNeg = docNames[positiveDocs:][matches[positiveDocs:]]
+
+			# print(f'Matched positive files ({len(matchedPos)}):')
+			# print('\n'.join(matchedPos.tolist()))
+			print(f'Matched negative files ({len(matchedNeg)}):')
+			print('\n'.join(matchedNeg.tolist()))
 
 
 class DocumentSearchAtom(DocumentSearchFormula):
