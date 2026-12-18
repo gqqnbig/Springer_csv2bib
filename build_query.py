@@ -354,7 +354,6 @@ def buildQueryFromCorpora(poolSize, positiveCorpora=[], negativeCorpora=[]):
 	for i in range(len(andFormulas)):
 		t = buildOrFormula(adm, nPos, andFormulas, atoms, 0.9, 0.5, startingFormulaIndex=i)
 		if t is not None:
-			r, p = t.getRecallPrecision(adm, nPos)
 			print('found')
 			t.explain(adm, nPos, atoms)
 			print()
@@ -365,11 +364,17 @@ def explainSingleAtom(atom: str, positiveCorpora, negativeCorpora):
 	atoms, adm, docNames = loadCorpus(positiveCorpora + negativeCorpora)
 	# print('atom-document matrix has been prepared.')
 	# adm: the first index is row, the second index is column.
-	nPos = len([y for x in docNames[:len(positiveCorpora)] for y in x])
+	weights = []
+	for i in range(len(docNames)):
+		if i < len(positiveCorpora):
+			w = 1
+		else:
+			w = -1
+		weights.extend([w] * len(docNames[i]))
 
 	i = atoms.index(atom)
 	t = search_trees.DocumentSearchAtom(i)
-	t.explain(adm, nPos, atoms, [y for x in docNames for y in x])
+	t.explain(adm, weights, atoms, [y for x in docNames for y in x])
 
 
 @dispatch
@@ -402,6 +407,12 @@ if __name__ == '__main__':
 					  [(r'D:\systematic-mapping\corpora\Contain Puzzle', 1),
 					   (r'D:\systematic-mapping\corpora\Not contain Puzzle', 1),
 					   (r'B:\not in scope', -1)])
+
+	print('equal weight')
+	explainSingleAtom('computational',
+					  [r'D:\systematic-mapping\corpora\Contain Puzzle',
+					   r'D:\systematic-mapping\corpora\Not contain Puzzle'],
+					  [r'B:\not in scope'])
 	exit(0)
 
 	buildQueryFromCorpora(
