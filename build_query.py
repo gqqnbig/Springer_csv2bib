@@ -1,3 +1,4 @@
+import logging
 import pathlib
 import re
 import sys
@@ -69,7 +70,7 @@ def loadCorpus(folders: list) -> tuple[list, np.ndarray, list[list]]:
 	return terms, tdm, docNames
 
 
-def getRecallNp(hitsInPositiveDocs: np.ndarray, ap: int, zeroDivision=1):
+def getRecallNp(hitsInPositiveDocs: np.ndarray, ap, zeroDivision=1):
 	"""
 
 	:param hitsInPositiveDocs: true positives
@@ -91,7 +92,7 @@ def getPrecisionNp(hitsInPositiveDocs: np.ndarray, totalHits: np.ndarray, zeroDi
 	return out
 
 
-def pickAtomsTopRecall(poolSize: int, adm: np.ndarray, positiveDocs: int, minPrecision: float) -> list:
+def pickAtomsTopRecall(poolSize: int, adm: np.ndarray, docWeights: np.ndarray, minPrecision: float) -> list:
 	"""
 
 	:param poolSize:
@@ -99,31 +100,36 @@ def pickAtomsTopRecall(poolSize: int, adm: np.ndarray, positiveDocs: int, minPre
 	:param positiveDocs:
 	:return:
 	"""
-	if positiveDocs == 0:
+	mask = docWeights > 0
+	if not mask.any():
 		return []
 
-	# The first index is row, ie documents.
-	# We sum the first axis, but the atom axis still exists.
-	pos_hits = adm[:positiveDocs].sum(axis=0)
-	# neg_hits = adm[positiveDocs:].sum(axis=0)
+	truePositives = docWeights[mask] @ adm[mask]
+	positiveDocs = docWeights[mask].sum()
 
-	recall = getRecallNp(pos_hits, positiveDocs)
-	precision = getPrecisionNp(pos_hits, adm.sum(axis=0))
+	mask = docWeights < 0
+	falsePositives = -(docWeights[mask] @ adm[mask])
+
+	recall = getRecallNp(truePositives, positiveDocs)
+	precision = getPrecisionNp(truePositives, truePositives + falsePositives)
 
 	valid_indices = np.where(precision >= minPrecision)[0]
 	sorted_valid = valid_indices[np.argsort(recall[valid_indices], descending=True)]
 	return sorted_valid[:poolSize].tolist()
 
 
-def pickAtomsTopPrecision(poolSize: int, adm: np.ndarray, positiveDocs: int, minRecall: float) -> list:
-	nNeg = adm.shape[0] - positiveDocs
-	if nNeg == 0:
+def pickAtomsTopPrecision(poolSize: int, adm: np.ndarray, docWeights: np.ndarray, minRecall: float) -> list:
+	mask = docWeights < 0
+	if not mask.any():
 		return []
+	falsePositives = -(docWeights[mask] @ adm[mask])
 
-	pos_hits = adm[:positiveDocs].sum(axis=0)
+	mask = docWeights > 0
+	truePositives = docWeights[mask] @ adm[mask]
+	positiveDocs = docWeights[mask].sum()
 
-	recall = getRecallNp(pos_hits, positiveDocs)
-	precision = getPrecisionNp(pos_hits, adm.sum(axis=0))
+	recall = getRecallNp(truePositives, positiveDocs)
+	precision = getPrecisionNp(truePositives, truePositives + falsePositives)
 
 	valid_indices = np.where(recall >= minRecall)[0]
 	sorted_valid = valid_indices[np.argsort(precision[valid_indices], descending=True)]
@@ -193,13 +199,13 @@ def greedyBuild(adm: np.ndarray, nPos: int, bestRecallAtomIndices: list, bestPre
 			return t
 
 
-def buildAndFormulas(adm: np.ndarray, nPos: int, bestPrecisionAtomIndices: list, atoms, targetRecall, targetPrecision, startingAtomIndex=0, maxLeafAtoms=6):
+def buildAndFormulas(adm: np.ndarray, docWeights: np.ndarray, bestPrecisionAtomIndices: list, atoms, targetRecall, targetPrecision, startingAtomIndex=0, maxLeafAtoms=6):
 	t = search_trees.DocumentSearchAtom(bestPrecisionAtomIndices[startingAtomIndex])
 	remaining = set(bestPrecisionAtomIndices)
 	remaining.remove(bestPrecisionAtomIndices[startingAtomIndex])
 
 	while len(t.getLeaves()) < maxLeafAtoms:
-		recall, precision = t.getRecallPrecision(adm, nPos)
+		recall, precision = t.getRecallPrecision(adm, docWeights)
 		# print(f'{t.toString(atoms)}, recall={recall:.3f}, precision={precision:.3f}')
 
 		if precision >= targetPrecision and recall >= targetRecall:
@@ -212,11 +218,11 @@ def buildAndFormulas(adm: np.ndarray, nPos: int, bestPrecisionAtomIndices: list,
 			at = search_trees.DocumentSearchAtom(atomIdx)
 			if t.operator == 'AND':
 				t.children.append(at)
-				r, p = t.getRecallPrecision(adm, nPos)
+				r, p = t.getRecallPrecision(adm, docWeights)
 				t.children.pop()
 			else:
 				t1 = search_trees.DocumentSearchFormula('AND', [t, at])
-				r, p = t1.getRecallPrecision(adm, nPos)
+				r, p = t1.getRecallPrecision(adm, docWeights)
 			if r < targetRecall:
 				continue
 			if p > bestP:
@@ -236,12 +242,12 @@ def buildAndFormulas(adm: np.ndarray, nPos: int, bestPrecisionAtomIndices: list,
 	return None
 
 
-def buildOrFormula(adm: np.ndarray, nPos: int, formulas: list, atoms, targetRecall, targetPrecision, startingFormulaIndex=0, maxLeafAtoms=6):
+def buildOrFormula(adm: np.ndarray, docWeights: np.ndarray, formulas: list, atoms, targetRecall, targetPrecision, startingFormulaIndex=0, maxLeafAtoms=6):
 	t = formulas[startingFormulaIndex]
 	worklist = list(formulas)
 
 	while len(t.getLeaves()) < maxLeafAtoms:
-		recall, precision = t.getRecallPrecision(adm, nPos)
+		recall, precision = t.getRecallPrecision(adm, docWeights)
 		# print(f'{t.toString(atoms)}, recall={recall:.3f}, precision={precision:.3f}')
 
 		if recall >= targetRecall and precision >= targetPrecision:
@@ -258,13 +264,13 @@ def buildOrFormula(adm: np.ndarray, nPos: int, formulas: list, atoms, targetReca
 
 			if t.operator == 'OR':
 				t.children.append(formula)
-				r, p = t.getRecallPrecision(adm, nPos)
+				r, p = t.getRecallPrecision(adm, docWeights)
 				# print(f'Trying {t.toString(atoms)}, recall={r:.3f}, precision={p:.3f}')
 				t.children.pop()
 			else:
 				t1 = search_trees.DocumentSearchFormula('OR', [t, formula])
-				r, p = t1.getRecallPrecision(adm, nPos)
-				# print(f'Trying {t1.toString(atoms)}, recall={r:.3f}, precision={p:.3f}')
+				r, p = t1.getRecallPrecision(adm, docWeights)
+			# print(f'Trying {t1.toString(atoms)}, recall={r:.3f}, precision={p:.3f}')
 			if p < targetPrecision:
 				continue
 			if r > bestR:
@@ -295,7 +301,8 @@ def _removeSameAtoms(formulas: list[search_trees.DocumentSearchFormula]):
 	return result
 
 
-def buildQueryFromCorpora(poolSize, positiveCorpora=[], negativeCorpora=[]):
+@dispatch
+def buildQueryFromCorpora(poolSize, positiveCorpora, negativeCorpora):
 	"""
 	Build a term-document matrix from all corpora, then rank atoms by recall on positives.
 
@@ -304,10 +311,10 @@ def buildQueryFromCorpora(poolSize, positiveCorpora=[], negativeCorpora=[]):
 	:param negativeCorpora: list of folder paths for negative documents
 	:return: atoms, adm, nPos, termIndices
 	"""
-	atoms, adm, docCounts = loadCorpus(positiveCorpora + negativeCorpora)
+	atoms, adm, docNames = loadCorpus(positiveCorpora + negativeCorpora)
 	# print('atom-document matrix has been prepared.')
 	# adm: the first index is row, the second index is column.
-	nPos = sum(docCounts[:len(positiveCorpora)])
+	nPos = sum(docNames[:len(positiveCorpora)])
 	# dst = search_trees.DocumentSearchAtom(87)
 	# print(dst.search(adm))
 	# print(dst.getRecallPrecision(adm, nPos))
@@ -360,10 +367,79 @@ def buildQueryFromCorpora(poolSize, positiveCorpora=[], negativeCorpora=[]):
 
 
 @dispatch
+def buildQueryFromCorpora(poolSize, weightedCorpora):
+	"""
+	Build a term-document matrix from all corpora, then rank atoms by recall on positives.
+
+	:param poolSize: number of top atoms to return
+	:param positiveCorpora: list of folder paths for positive documents
+	:param negativeCorpora: list of folder paths for negative documents
+	:return: atoms, adm, nPos, termIndices
+	"""
+	atoms, adm, docNames = loadCorpus([item[0] for item in weightedCorpora])
+	# adm: the first index is row (documents), the second index is column (atoms).
+	docWeights = []
+	for i in range(len(weightedCorpora)):
+		docWeights.extend([weightedCorpora[i][1]] * len(docNames[i]))
+	docWeights = np.array(docWeights)
+
+	andFormulas = []
+	# Rank atoms by precision
+	bestPrecisionTermIndices = pickAtomsTopPrecision(poolSize, adm, docWeights, 0.3)
+	if bestPrecisionTermIndices:
+		for i in range(len(bestPrecisionTermIndices)):
+			t = buildAndFormulas(adm, docWeights, bestPrecisionTermIndices, atoms, 0.4, 0.4, startingAtomIndex=i)
+			if t is not None:
+				r, p = t.getRecallPrecision(adm, docWeights)
+				print(f'found {t.toString(atoms)}\trecall={r:.3f}, precision={p:.3f}')
+				andFormulas.append(t)
+
+		print(f'{len(andFormulas)} and-formulas')
+	else:
+		logger.info('High precision atoms are empty.')
+		print('Negative corpora are missing. precision reduces to TP/TP, which is always 1. Precision calculation is skipped.')
+
+	# x = atoms[bestPrecisionTermIndices[0]]
+	# print(f'Top precision atom: {x}')
+	# for folder in positiveCorpora:
+	# 	corpus = ngram.loadDocuments(pathlib.Path(folder))
+	# 	for file, content in corpus.items():
+	# 		if x in ' '.join(content):
+	# 			print(file)
+	# exit(0)
+
+	bestRecallTermIndices = pickAtomsTopRecall(poolSize, adm, docWeights, 0.3)
+	if bestRecallTermIndices:
+		# Rank atoms by recall on positive documents
+		andFormulas.extend([search_trees.DocumentSearchAtom(i) for i in bestRecallTermIndices])
+	else:
+		logger.info('High recall atoms are empty.')
+		print('Positive corpora are missing. Dividing by 0 to get recall. Recall calculation is skipped.')
+
+	print('Combining to OR-formulas')
+	andFormulas = sorted(andFormulas, reverse=True, key=lambda e: e.getRecallPrecision(adm, docWeights)[0])
+	andFormulas = _removeSameAtoms(andFormulas)
+	andFormulas = andFormulas[:poolSize]
+
+	for i in range(len(andFormulas)):
+		t = buildOrFormula(adm, docWeights, andFormulas, atoms, 0.9, 0.5, startingFormulaIndex=i)
+		if t is not None:
+			print('found')
+			t.explain(adm, docWeights, atoms)
+			print()
+
+
+def _explainSingleAtomCore(atom: str, atoms, adm, weights, docNames):
+	i = atoms.index(atom)
+	t = search_trees.DocumentSearchAtom(i)
+	t.explain(adm, weights, atoms, [y for x in docNames for y in x])
+
+
+@dispatch
 def explainSingleAtom(atom: str, positiveCorpora, negativeCorpora):
 	atoms, adm, docNames = loadCorpus(positiveCorpora + negativeCorpora)
 	# print('atom-document matrix has been prepared.')
-	# adm: the first index is row, the second index is column.
+	# adm: the first index is row (documents), the second index is column (atoms).
 	weights = []
 	for i in range(len(docNames)):
 		if i < len(positiveCorpora):
@@ -371,10 +447,7 @@ def explainSingleAtom(atom: str, positiveCorpora, negativeCorpora):
 		else:
 			w = -1
 		weights.extend([w] * len(docNames[i]))
-
-	i = atoms.index(atom)
-	t = search_trees.DocumentSearchAtom(i)
-	t.explain(adm, weights, atoms, [y for x in docNames for y in x])
+	_explainSingleAtomCore(atom, atoms, adm, weights, docNames)
 
 
 @dispatch
@@ -391,10 +464,10 @@ def explainSingleAtom(atom: str, weightedCorpora: list):
 	for i in range(len(weightedCorpora)):
 		weights.extend([weightedCorpora[i][1]] * len(docNames[i]))
 
-	i = atoms.index(atom)
-	t = search_trees.DocumentSearchAtom(i)
-	t.explain(adm, weights, atoms, [y for x in docNames for y in x])
+	_explainSingleAtomCore(atom, atoms, adm, weights, docNames)
 
+
+logger = logging.getLogger('QueryBuilder')
 
 if __name__ == '__main__':
 	try:
@@ -403,21 +476,21 @@ if __name__ == '__main__':
 	except:
 		poolSize = 200
 
-	explainSingleAtom('computational',
-					  [(r'D:\systematic-mapping\corpora\Contain Puzzle', 1),
-					   (r'D:\systematic-mapping\corpora\Not contain Puzzle', 1),
-					   (r'B:\not in scope', -1)])
-
-	print('equal weight')
-	explainSingleAtom('computational',
-					  [r'D:\systematic-mapping\corpora\Contain Puzzle',
-					   r'D:\systematic-mapping\corpora\Not contain Puzzle'],
-					  [r'B:\not in scope'])
-	exit(0)
+	# explainSingleAtom('computational',
+	# 				  [(r'D:\systematic-mapping\corpora\Contain Puzzle', 1),
+	# 				   (r'D:\systematic-mapping\corpora\Not contain Puzzle', 1),
+	# 				   (r'B:\not in scope', -1)])
+	#
+	# print('equal weight')
+	# explainSingleAtom('computational',
+	# 				  [r'D:\systematic-mapping\corpora\Contain Puzzle',
+	# 				   r'D:\systematic-mapping\corpora\Not contain Puzzle'],
+	# 				  [r'B:\not in scope'])
+	# exit(0)
 
 	buildQueryFromCorpora(
 		poolSize,
-		positiveCorpora=[r'D:\systematic-mapping\corpora\Contain Puzzle',
-						 r'D:\systematic-mapping\corpora\Not contain Puzzle'],
-		negativeCorpora=[r'B:\not in scope'],
+		[(r'D:\systematic-mapping\corpora\Contain Puzzle', 1),
+		 (r'D:\systematic-mapping\corpora\Not contain Puzzle', 1),
+		 (r'B:\not in scope', -1)],
 	)
