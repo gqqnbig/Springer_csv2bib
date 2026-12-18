@@ -48,13 +48,14 @@ class DocumentSearchFormula(trees.QueryTree):
 		return np.logical_or.reduce(child_results)
 
 	def getRecallPrecision(self, corpus: np.ndarray, weights):
-		if corpus.shape[0] < positiveDocs:
-			raise ValueError(f'In the corpus matrix, the first {positiveDocs} rows must be positive documents, but the corpus only has {corpus.shape[0]} rows.')
-
 		# search() returns the column corresponding to this atom across all documents.
 		matches = self.search(corpus)
-		truePositives = np.sum(matches[:positiveDocs])
-		predictedPositives = np.sum(matches)
+		mask = weights > 0
+		truePositives = matches[mask] @ weights[mask]
+		positiveDocs = weights[mask].sum()
+		mask = weights < 0
+		falsePositives = -(matches[mask] @ weights[mask])
+		predictedPositives = truePositives + falsePositives
 
 		return getRecall(truePositives, positiveDocs), getPrecision(truePositives, predictedPositives)
 
