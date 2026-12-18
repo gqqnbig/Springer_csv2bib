@@ -190,7 +190,7 @@ def greedyBuild(adm: np.ndarray, nPos: int, bestRecallAtomIndices: list, bestPre
 			return t
 
 
-def buildAndClause(adm: np.ndarray, nPos: int, bestPrecisionAtomIndices: list, atoms, targetRecall, targetPrecision, startingAtomIndex=0, maxLeafAtoms=6):
+def buildAndFormulas(adm: np.ndarray, nPos: int, bestPrecisionAtomIndices: list, atoms, targetRecall, targetPrecision, startingAtomIndex=0, maxLeafAtoms=6):
 	t = search_trees.DocumentSearchAtom(bestPrecisionAtomIndices[startingAtomIndex])
 	remaining = set(bestPrecisionAtomIndices)
 	remaining.remove(bestPrecisionAtomIndices[startingAtomIndex])
@@ -230,6 +230,66 @@ def buildAndClause(adm: np.ndarray, nPos: int, bestPrecisionAtomIndices: list, a
 		else:
 			t = search_trees.DocumentSearchFormula('AND', [t, at])
 		remaining.remove(bestIdx)
+	return None
+
+
+def buildOrFormula(adm: np.ndarray, nPos: int, formulas: list, atoms, targetRecall, targetPrecision, startingFormulaIndex=0, maxLeafAtoms=6):
+	t = formulas[startingFormulaIndex]
+	worklist = list(formulas)
+
+	while len(t.getLeaves()) < maxLeafAtoms:
+		recall, precision = t.getRecallPrecision(adm, nPos)
+		print(f'{t.toString(atoms)}, recall={recall:.3f}, precision={precision:.3f}')
+
+		if recall >= targetRecall and precision >= targetPrecision:
+			return t
+
+		# Greedy: try every remaining formula and pick the one that increases recall the most
+		bestR = recall
+		bestFomula = None
+		idx = -1
+		for i in range(startingFormulaIndex + 1, len(worklist)):
+			formula = worklist[i]
+			if formula is None:
+				continue
+
+			if t.operator == 'OR':
+				t.children.append(formula)
+				r, p = t.getRecallPrecision(adm, nPos)
+				# print(f'Trying {t.toString(atoms)}, recall={r:.3f}, precision={p:.3f}')
+				t.children.pop()
+			else:
+				t1 = search_trees.DocumentSearchFormula('OR', [t, formula])
+				r, p = t1.getRecallPrecision(adm, nPos)
+				# print(f'Trying {t1.toString(atoms)}, recall={r:.3f}, precision={p:.3f}')
+			if p < targetPrecision:
+				continue
+			if r > bestR:
+				bestR = r
+				bestFomula = formula
+				idx = i
+
+		if bestFomula is None:
+			# print(f'No other formula can increase precision beyond {targetRecall:.3f}.')
+			return None
+
+		if t.operator == 'OR':
+			t.children.append(bestFomula)
+		else:
+			t = search_trees.DocumentSearchFormula('OR', [t, bestFomula])
+		worklist[idx] = None
+	return None
+
+
+def _removeSameAtoms(formulas: list[search_trees.DocumentSearchFormula]):
+	result = [formulas[0]]
+	for i in range(1, len(formulas)):
+		if formulas[i].operator == 'ATOM' and result[-1].operator == 'ATOM' and \
+				formulas[i].children[0] == result[-1].children[0]:
+			continue
+
+		result.append(formulas[i])
+	return result
 
 
 def buildQueryFromCorpora(poolSize, positiveCorpora=[], negativeCorpora=[]):
@@ -251,19 +311,21 @@ def buildQueryFromCorpora(poolSize, positiveCorpora=[], negativeCorpora=[]):
 
 	print(f'Atom-document matrix: {adm.shape} ({nPos} positive, {adm.shape[0] - nPos} negative docs)')
 
-	if positiveCorpora:
-		# Rank atoms by recall on positive documents
-		bestRecallTermIndices = pickAtomsTopRecall(poolSize, adm, nPos, 0.3)
-	else:
-		print('Positive corpora are missing. Dividing by 0 to get recall. Recall calculation is skipped.')
-		bestRecallTermIndices = []
-
+	andFormulas = []
 	if negativeCorpora:
 		# Rank atoms by precision (high positive hit rate, low negative hit rate)
 		bestPrecisionTermIndices = pickAtomsTopPrecision(poolSize, adm, nPos, 0.3)
+
+		for i in range(len(bestPrecisionTermIndices)):
+			t = buildAndFormulas(adm, nPos, bestPrecisionTermIndices, atoms, 0.4, 0.4, startingAtomIndex=i)
+			if t is not None:
+				r, p = t.getRecallPrecision(adm, nPos)
+				print(f'found {t.toString(atoms)}\trecall={r:.3f}, precision={p:.3f}')
+				andFormulas.append(t)
+
+		print(f'{len(andFormulas)} and-formulas')
 	else:
 		print('Negative corpora are missing. precision reduces to TP/TP, which is always 1. Precision calculation is skipped.')
-		bestPrecisionTermIndices = []
 
 	# x = atoms[bestPrecisionTermIndices[0]]
 	# print(f'Top precision atom: {x}')
@@ -274,22 +336,40 @@ def buildQueryFromCorpora(poolSize, positiveCorpora=[], negativeCorpora=[]):
 	# 			print(file)
 	# exit(0)
 
-	# tree = greedyBuild(adm, nPos, bestRecallTermIndices, bestPrecisionTermIndices, atoms, targetRecall=0.9, targetPrecision=0.9)
-	# print(tree)
-	andClauses = []
-	for i in range(len(bestPrecisionTermIndices)):
-		t = buildAndClause(adm, nPos, bestPrecisionTermIndices, atoms, 0.4, 0.4, startingAtomIndex=i)
+	if positiveCorpora:
+		# Rank atoms by recall on positive documents
+		bestRecallTermIndices = pickAtomsTopRecall(poolSize, adm, nPos, 0.3)
+		andFormulas.extend([search_trees.DocumentSearchAtom(i) for i in bestRecallTermIndices])
+	else:
+		print('Positive corpora are missing. Dividing by 0 to get recall. Recall calculation is skipped.')
+
+	print('Combining to OR-formulas')
+	andFormulas = sorted(andFormulas, reverse=True, key=lambda e: e.getRecallPrecision(adm, nPos)[0])
+	andFormulas = _removeSameAtoms(andFormulas)
+	andFormulas = andFormulas[:poolSize]
+
+	for i in range(len(andFormulas)):
+		t = buildOrFormula(adm, nPos, andFormulas, atoms, 0.9, 0.5, startingFormulaIndex=i)
 		if t is not None:
 			r, p = t.getRecallPrecision(adm, nPos)
 			print(f'found {t.toString(atoms)}\trecall={r:.3f}, precision={p:.3f}')
-		else:
-			andClauses.append(t)
-
-	print(f'{len(andClauses)} and clauses')
 
 
+def explainSingleAtom(atom: str, positiveCorpora, negativeCorpora):
+	atoms, adm, docCounts = loadCorpus(positiveCorpora + negativeCorpora)
+	# print('atom-document matrix has been prepared.')
+	# adm: the first index is row, the second index is column.
+	nPos = sum(docCounts[:len(positiveCorpora)])
 
+	i = atoms.index(atom)
+	totalHits = adm[:, i].sum()
 
+	t = search_trees.DocumentSearchAtom(i)
+	r, p = t.getRecallPrecision(adm, nPos)
+	print(f'{t.toString(atoms)}\trecall={r:.3f}, precision={p:.3f}')
+
+	print(f'Recall: among {nPos} positive documents in {', '.join(positiveCorpora)}, the word {atom!r} can identify {nPos * r :n} documents.')
+	print(f'Precision: the word {atom!r} matches {totalHits} documents and {totalHits * p :n} are in either {' or '.join(positiveCorpora)}.')
 
 
 if __name__ == '__main__':
@@ -298,6 +378,14 @@ if __name__ == '__main__':
 		poolSize = int(sys.argv[p + 1])
 	except:
 		poolSize = 200
+
+	# explainSingleAtom(
+	# 	'highly',
+	# 	positiveCorpora=[r'D:\systematic-mapping\corpora\Contain Puzzle',
+	# 					 r'D:\systematic-mapping\corpora\Not contain Puzzle'],
+	# 	negativeCorpora=[r'B:\not in scope'],
+	# )
+	# exit(0)
 
 	buildQueryFromCorpora(
 		poolSize,
