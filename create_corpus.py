@@ -20,6 +20,8 @@ def getLemma(token: spacy.tokens.Token):
 def cleanAbstract(text: str):
 	text = re.sub(r'<sup>.+?</sup>', ' ', text)
 	text = re.sub(r'New York Times', 'NYT', text)
+	text = re.sub(r'large language models?', 'LLM', text, flags=re.IGNORECASE)
+	text = re.sub(r'\bllms\b', 'LLM', text, flags=re.IGNORECASE)
 
 	matches = list(re.finditer('all rights reserved', text, flags=re.IGNORECASE))
 	if matches:
