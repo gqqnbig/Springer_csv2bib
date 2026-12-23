@@ -21,6 +21,13 @@ def cleanAbstract(text: str):
 	text = re.sub(r'<sup>.+?</sup>', ' ', text)
 	text = re.sub(r'New York Times', 'NYT', text)
 
+	matches = list(re.finditer('all rights reserved', text, flags=re.IGNORECASE))
+	if matches:
+		text = text[:matches[-1].start()] + text[matches[-1].end():]
+
+	p = text.rfind('\xA9', -200)
+	if p != -1:
+		text = text[:p]
 	# Normalize numerical words to numeric strings.
 	return text
 
