@@ -59,7 +59,7 @@ if __name__ == '__main__':
 			if 'abstract' not in entry:
 				print(f'{entry["title"]} doesn\'t have abstract')
 				entry["abstract"] = ''
-			content = entry["title"] + "\n\n" + entry["abstract"]
+			content = cleanAbstract(entry["title"]) + "\n\n" + entry["abstract"]
 			content = numerizer.numerize(content)
 			content = cleanAbstract(content)
 			doc = nlp(content)
