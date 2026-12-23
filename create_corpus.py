@@ -45,6 +45,9 @@ if __name__ == '__main__':
 	try:
 		p = sys.argv.index('-o')
 		outputFolder = pathlib.Path(sys.argv[p + 1])
+		if outputFolder.is_file():
+			print(f'{outputFolder} is a regular file. I can\'t change it to a folder.', file=sys.stderr)
+			exit(1)
 		outputFolder.mkdir(parents=True, exist_ok=True)
 	except:
 		path = pathlib.Path(inputFile)
