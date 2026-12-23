@@ -18,6 +18,8 @@ def getLemma(token: spacy.tokens.Token):
 
 
 def cleanAbstract(text: str):
+	# remove thousands separators
+	text = re.sub(r'(\d),(\d\d\d)\b', r'\1\2', text)
 	text = re.sub(r'<sup>.+?</sup>', ' ', text)
 	text = re.sub(r'New York Times', 'NYT', text)
 	text = re.sub(r'large language models?', 'LLM', text, flags=re.IGNORECASE)
